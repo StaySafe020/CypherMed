@@ -406,15 +406,17 @@ Response:
 ## 🔌 WebSocket Real-Time Notifications
 
 ### Connect to WebSocket
+Connect with the access token of the sign-in (`accessToken` of `POST /api/auth/verify-signature`). The server refuses the connection without a valid token of an active session, and the socket receives only the notifications of the token's wallet.
 ```javascript
-const socket = io('http://localhost:3000');
+const socket = io('http://localhost:3000', { auth: { token: accessToken } });
 
-socket.on('connect', () => {
-  socket.emit('authenticate', 'patient_wallet_address');
+socket.on('connect_error', (err) => {
+  // "Authentication required", "Invalid or expired token" or "Session expired or revoked"
+  console.error(err.message);
 });
 
 socket.on('authenticated', (data) => {
-  console.log('Connected:', data);
+  console.log('Connected as', data.wallet);
 });
 
 socket.on('notification', (notification) => {
@@ -427,14 +429,15 @@ socket.on('unread_count', (data) => {
   console.log('Unread:', data.count);
 });
 ```
+The server closes the socket when the access token expires and when the session logs out (`POST /api/auth/logout`); reconnect with a fresh token after a refresh.
 
 ### WebSocket Events
-- `authenticate` - Authenticate with wallet address
-- `authenticated` - Confirmation of authentication
+- `authenticated` - Sent after the connection, with the wallet of the token
+- `authenticate` - Optional; answers with `authenticated` again (a wallet sent with it is ignored)
 - `notification` - New notification received
 - `unread_count` - Unread notification count
-- `mark_read` - Mark notification as read
-- `mark_all_read` - Mark all as read
+- `mark_read` - `{ notificationId }`: mark a notification of the signed-in wallet as read (`error` "Notification not found" otherwise)
+- `mark_all_read` - Mark all notifications of the signed-in wallet as read
 
 ---
 

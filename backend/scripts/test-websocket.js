@@ -2,13 +2,24 @@
 const io = require("socket.io-client");
 
 const url = process.env.WEBSOCKET_URL || "http://localhost:3000";
-const wallet = process.argv[2] || "test_wallet_123";
+// The access token of a sign-in (accessToken of POST /api/auth/verify-signature)
+const token = process.argv[2];
+if (!token) {
+  console.error("Usage: node backend/scripts/test-websocket.js <access_token>");
+  process.exit(1);
+}
 
-const socket = io(url, { transports: ["websocket", "polling"] });
+const socket = io(url, {
+  auth: { token },
+  transports: ["websocket", "polling"],
+});
 
 socket.on("connect", () => {
   console.log("Connected to WebSocket server:", socket.id);
-  socket.emit("authenticate", wallet);
+});
+
+socket.on("connect_error", (err) => {
+  console.error("Connection refused:", err.message);
 });
 
 socket.on("authenticated", (data) => {
@@ -32,4 +43,4 @@ process.on("SIGINT", () => {
   process.exit();
 });
 
-// Usage: node backend/scripts/test-websocket.js <wallet_address>
+// Usage: node backend/scripts/test-websocket.js <access_token>

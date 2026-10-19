@@ -15,6 +15,12 @@ import authRouter, { verifyToken } from "../src/routes/auth";
 import accessRequestsRouter from "../src/routes/accessRequests";
 import { readJwtSecret, siwxPolicy } from "../src/auth/siwx";
 import { createRateLimiter } from "../src/auth/rateLimit";
+import { initializeSocketIO } from "../src/utils/socket";
+import { createNotification } from "../src/utils/notifications";
+import {
+  io as connectSocket,
+  type Socket as ClientSocket,
+} from "socket.io-client";
 
 const DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
 const MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -117,6 +123,7 @@ before(async () => {
   );
   app.use("/api/access-requests", verifyToken, accessRequestsRouter);
   server = app.listen(0);
+  initializeSocketIO(server);
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -503,6 +510,152 @@ describe("rate limits", () => {
       assert.equal((await hit("203.0.113.3")).status, 200);
     } finally {
       close();
+    }
+  });
+});
+
+/** Connects a Socket.IO client, with an access token when given, and reports whether the server accepted it. */
+async function connect(token?: string) {
+  const socket = connectSocket(baseUrl, {
+    auth: token ? { token } : {},
+    transports: ["websocket"],
+    reconnection: false,
+    forceNew: true,
+  });
+  const result = await new Promise<{ connected: boolean; error?: string }>(
+    (resolve) => {
+      socket.once("connect", () => resolve({ connected: true }));
+      socket.once("connect_error", (err) =>
+        resolve({ connected: false, error: err.message })
+      );
+    }
+  );
+  return { socket, ...result };
+}
+
+/** The payload of the next `event` on the socket, or undefined if it does not come within `timeoutMs`. */
+function nextEvent(
+  socket: ClientSocket,
+  event: string,
+  timeoutMs = 500
+): Promise<any> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      socket.off(event, onEvent);
+      resolve(undefined);
+    }, timeoutMs);
+    function onEvent(payload: unknown) {
+      clearTimeout(timer);
+      resolve(payload);
+    }
+    socket.once(event, onEvent);
+  });
+}
+
+describe("live notifications over Socket.IO", () => {
+  it("refuses a socket without a valid access token", async () => {
+    const anonymous = await connect();
+    anonymous.socket.close();
+    assert.equal(anonymous.connected, false);
+
+    const forged = await connect("not-a-token");
+    forged.socket.close();
+    assert.equal(forged.connected, false);
+
+    const { body } = await signIn(newWallet());
+    const withRefreshToken = await connect(body.refreshToken);
+    withRefreshToken.socket.close();
+    assert.equal(withRefreshToken.connected, false);
+  });
+
+  it("delivers notifications only to the wallet of the token", async () => {
+    const alice = newWallet();
+    const bob = newWallet();
+    const aliceSignIn = await signIn(alice);
+    const bobSignIn = await signIn(bob);
+    const aliceSocket = await connect(aliceSignIn.body.accessToken);
+    const bobSocket = await connect(bobSignIn.body.accessToken);
+    try {
+      assert.ok(aliceSocket.connected && bobSocket.connected);
+      // The old handshake named the wallet in `authenticate`; another wallet there must not change the room
+      const reply = nextEvent(aliceSocket.socket, "authenticated");
+      aliceSocket.socket.emit("authenticate", bob.address);
+      assert.equal((await reply)?.wallet, alice.address);
+
+      const toAlice = nextEvent(aliceSocket.socket, "notification");
+      const toBob = nextEvent(bobSocket.socket, "notification");
+      await createNotification({
+        patientWallet: bob.address,
+        type: "system",
+        title: "For Bob",
+        message: "Only Bob may see this",
+        metadata: { test: true },
+      });
+      assert.equal((await toBob)?.title, "For Bob");
+      assert.equal(await toAlice, undefined);
+    } finally {
+      aliceSocket.socket.close();
+      bobSocket.socket.close();
+    }
+  });
+
+  it("marks only the notifications of the signed-in wallet as read", async () => {
+    const alice = newWallet();
+    const bob = newWallet();
+    const aliceSignIn = await signIn(alice);
+    const bobSignIn = await signIn(bob);
+    const bobNotification = await createNotification({
+      patientWallet: bob.address,
+      type: "system",
+      title: "For Bob",
+      message: "Only Bob may see this",
+      metadata: { test: true },
+    });
+    assert.ok(bobNotification);
+    const aliceSocket = await connect(aliceSignIn.body.accessToken);
+    const bobSocket = await connect(bobSignIn.body.accessToken);
+    try {
+      const refused = nextEvent(aliceSocket.socket, "error");
+      aliceSocket.socket.emit("mark_read", {
+        notificationId: bobNotification.id,
+        wallet: bob.address,
+      });
+      await refused;
+      aliceSocket.socket.emit("mark_all_read", { wallet: bob.address });
+      await nextEvent(aliceSocket.socket, "unread_count");
+      const untouched = await prisma.notification.findUnique({
+        where: { id: bobNotification.id },
+      });
+      assert.equal(untouched?.read, false);
+
+      const count = nextEvent(bobSocket.socket, "unread_count");
+      bobSocket.socket.emit("mark_read", {
+        notificationId: bobNotification.id,
+      });
+      assert.equal((await count)?.count, 0);
+      const read = await prisma.notification.findUnique({
+        where: { id: bobNotification.id },
+      });
+      assert.equal(read?.read, true);
+    } finally {
+      aliceSocket.socket.close();
+      bobSocket.socket.close();
+    }
+  });
+
+  it("disconnects the sockets of a session when it logs out", async () => {
+    const { body } = await signIn(newWallet());
+    const { socket, connected } = await connect(body.accessToken);
+    try {
+      assert.ok(connected);
+      const disconnected = nextEvent(socket, "disconnect", 2000);
+      const logout = await request("POST", "/api/auth/logout", {
+        token: body.accessToken,
+      });
+      assert.equal(logout.status, 200);
+      assert.equal(await disconnected, "io server disconnect");
+    } finally {
+      socket.close();
     }
   });
 });
