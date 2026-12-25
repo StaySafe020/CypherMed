@@ -24,17 +24,17 @@ This document contains detailed technical documentation for the CypherMed protoc
 - **Audit Logs**: Immutable record of all access events (success and failure)
 - **Record Metadata**: Record IDs, types, timestamps, and data hashes
 - **Emergency Access**: Break-glass event logs with severity classification
-- **Emergency Profiles**: Critical medical data for first responders
+- **Emergency Profiles**: Encrypted profile hashes and non-clinical metadata
 - **Consent Delegates**: Guardian/representative management for minors and incapacitated patients
 
 ### Off-Chain (PostgreSQL)
-- **Encrypted Medical Records**: Full patient medical data
+- **Record Payloads**: Client-supplied ciphertext only for new record API writes
 - **IPFS/Arweave CIDs**: Pointers to distributed storage (future)
-- **Encryption Keys**: Patient-controlled key management
+- **Key References**: Non-secret references; the API does not accept or store decryption keys
 - **Session Data**: Temporary access tokens
 
-### Hybrid Benefits
-- **Privacy**: Sensitive data never touches the blockchain
+### Hybrid Design
+- **Payload separation**: The records API stores ciphertext; public-chain data and metadata may still reveal activity
 - **Immutability**: Access logs cannot be tampered with
 - **Performance**: Fast queries on off-chain DB, verified on-chain
 - **Cost-Effective**: Only critical data incurs blockchain storage costs
@@ -49,9 +49,9 @@ Patients are never identified by their raw wallet address. CypherMed uses a thre
 | Wallet (authority) | Raw public key | Signing only — never used as a lookup key |
 | `patient_id_hash` | SHA-256(wallet + salt) | Universal medical ID used by hospitals |
 | `identity_hash` | SHA-256(name + DOB + national ID + salt) | Cross-hospital patient verification |
-| `country_code` | ISO 3166-1 alpha-2 | Regional compliance (HIPAA, NDPR, GDPR) |
+| `country_code` | ISO 3166-1 alpha-2 | Country/region label (not a compliance guarantee) |
 
-Sensitive medical data is stored encrypted off-chain. Only metadata, timestamps, and access logs are stored on-chain. Patients control their own encryption keys.
+The web UI encrypts record title and description in the browser with AES-256-GCM before sending ciphertext to the API. The prototype key is kept in browser local storage. Key recovery, secure sharing, and cross-device access are not solved. The records API does not receive decryption keys or decrypt payloads, and cannot verify that clients encrypted correctly. The server may see plaintext if a client sends plaintext in a request. This is not production end-to-end encryption.
 
 ---
 
@@ -70,7 +70,7 @@ CypherMed/
 │       │   │   ├── access_grant.rs          # Access permissions
 │       │   │   ├── audit_log.rs             # Audit trail entries
 │       │   │   ├── access_request.rs        # Access request tracking
-│       │   │   ├── emergency_profile.rs     # Emergency medical data
+│       │   │   ├── emergency_profile.rs     # Encrypted profile hash metadata
 │       │   │   └── consent_delegate.rs      # Guardian/delegate management
 │       │   ├── instructions/                # Program instructions (13 files)
 │       │   │   ├── mod.rs
@@ -153,7 +153,7 @@ create_record(
     record_type: RecordType::Prescription,
     data_hash: "sha256_of_encrypted_offchain_data",
     storage_cid: Some("ipfs://Qm..."),
-    metadata: Some("Amoxicillin 500mg"),
+    metadata: Some("client-encrypted-reference"),
 )
 ```
 
@@ -165,7 +165,7 @@ emergency_access_with_profile(
     severity: EmergencySeverity::Critical,
     client_info: Some("Ambulance Unit 7"),
 )
-// Returns: blood type, allergies, medications, DNR status
+// Records an emergency-access event; no clinical profile fields are emitted.
 ```
 
 ### Delegate Consent (Guardian System)
@@ -249,16 +249,17 @@ RUST_LOG=debug anchor test
 |---|---|
 | Identity | Patients identified by hashed IDs — raw wallet never used as a lookup key |
 | Private Keys | Patients must securely store Solana wallet keys (hardware wallet recommended) |
-| Off-chain storage | All medical data encrypted with AES-256-GCM at rest |
+| Record API | Client-supplied ciphertext only for new writes; cryptographic correctness is not verified by the server |
 | Access control | All 20 on-chain instructions verify permissions before execution |
 | Emergency access | Requires justification and severity level; creates a permanent, immutable audit trail |
 | Input validation | 43 custom error codes covering all edge cases and boundary conditions |
 | Transport | TLS/SSL required for all API communications |
-| Emergency profiles | DNR and organ donor flags are on-chain — only accessible in an authenticated emergency access transaction |
+| Emergency profiles | Store an encrypted profile hash, not clinical details |
 
 ### Known Limitations
-- Off-chain PostgreSQL data is encrypted but the server holding the keys is a single point of trust. A future phase will migrate to patient-side key management with no server-side key storage.
-- Smart contracts have not yet undergone a third-party security audit. Do not use in production until a full audit is complete.
+- The browser-side encryption flow is a prototype; local-storage keys are exposed to same-origin scripts, and key recovery, sharing, and cross-device access are not implemented.
+- Earlier prototype versions could store plaintext records and files. Legacy database rows or uploaded files may still contain plaintext and must be purged before reuse.
+- This Devnet prototype is unaudited, not production-ready, and makes no healthcare compliance claim. Use synthetic data only.
 
 ---
 
@@ -276,15 +277,15 @@ RUST_LOG=debug anchor test
 
 ### Phase 2 — Enhanced Features (COMPLETE)
 - Emergency access (break-glass) with severity levels
-- Emergency profile (blood type, allergies, DNR, medications)
+- Encrypted emergency profile hash and metadata; no clinical fields are stored on-chain
 - Consent delegation (guardian system for minors and incapacitated patients)
 - Time-based permissions with automatic expiration
 - Security hardening and input validation (43 error codes)
 - Comprehensive test suite (22 tests)
 
-### Phase 3 — Backend Integration (COMPLETE)
+### Phase 3 — Backend Integration (PROTOTYPE)
 - PostgreSQL integration (schema + 3 migrations)
-- AES-256-GCM encryption for medical data
+- Ciphertext-only record API; browser encryption/decryption demonstration with local prototype keys
 - REST API (patients, records, access requests, audit logs, notifications)
 - WebSocket real-time notifications
 - File upload support (PDF, images, DICOM, up to 50MB)
@@ -299,7 +300,7 @@ RUST_LOG=debug anchor test
 - Third-party security audit
 - Performance optimization
 - Mainnet deployment
-- HIPAA compliance certification
+- Independent privacy, security, and compliance assessment (no current compliance claim)
 
 ### Phase 6 — Advanced Features
 - Mobile applications (React Native)

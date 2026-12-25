@@ -1,5 +1,6 @@
 import axios from "axios";
 import { useAuthStore } from "@/store/authStore";
+import type { EncryptedRecordEnvelope } from "./recordEncryption";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "https://cyphermed.onrender.com";
@@ -74,6 +75,7 @@ export interface MedicalRecord {
   dataHash: string;
   storagePath?: string;
   metadata?: globalThis.Record<string, unknown>;
+  patient?: { id?: string; name?: string; wallet?: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -228,35 +230,26 @@ export const getPatientWithGrants = async (walletAddress: string) => {
 export const revokeAccess = (patientId: string, grantId: string) =>
   api.delete(`/api/patients/${patientId}/revoke-access/${grantId}`);
 
-export const getRecordById = async (recordId: string, accessor?: string) => {
-  const query = accessor ? `?accessor=${encodeURIComponent(accessor)}` : "";
+export const getRecordById = async (recordId: string) => {
   const res = await api.get<
-    MedicalRecord & { patient?: { name?: string; wallet?: string } }
-  >(`/api/records/${recordId}${query}`);
+    MedicalRecord & {
+      fileData?: { data: string } | null;
+    }
+  >(`/api/records/${recordId}`);
   return res.data;
 };
 
 export const createRecordFromForm = async (
   walletAddress: string,
-  payload: {
-    recordType: string;
-    title: string;
-    description: string;
-  }
+  payload: { recordType: string } & EncryptedRecordEnvelope
 ) => {
   const patientId = await getPatientIdByWallet(walletAddress);
   return api.post("/api/records", {
     patientId,
     recordType: payload.recordType,
-    data: {
-      title: payload.title,
-      description: payload.description,
-    },
-    metadata: {
-      title: payload.title,
-      description: payload.description,
-      source: "web-ui",
-    },
-    accessor: walletAddress,
+    algorithm: payload.algorithm,
+    encryptedPayload: payload.encryptedPayload,
+    nonce: payload.nonce,
+    keyReference: payload.keyReference,
   });
 };

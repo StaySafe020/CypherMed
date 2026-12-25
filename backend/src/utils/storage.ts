@@ -9,22 +9,7 @@ if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-// Configure storage
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (req, file, cb) => {
-    // Generate unique filename with original extension
-    const uniqueSuffix = `${Date.now()}-${crypto
-      .randomBytes(8)
-      .toString("hex")}`;
-    const ext = path.extname(file.originalname);
-    cb(null, `${uniqueSuffix}${ext}`);
-  },
-});
-
-// File filter for medical documents
+// Only ciphertext uploads should be accepted by the records API.
 const fileFilter = (
   req: any,
   file: Express.Multer.File,
@@ -32,12 +17,13 @@ const fileFilter = (
 ) => {
   // Allowed file types for medical records
   const allowedMimes = [
+    "application/octet-stream",
     "application/pdf",
     "image/jpeg",
     "image/jpg",
     "image/png",
     "image/gif",
-    "application/dicom", // Medical imaging
+    "application/dicom",
     "text/plain",
     "application/json",
     "application/xml",
@@ -52,7 +38,7 @@ const fileFilter = (
 
 // Multer configuration
 export const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   fileFilter,
   limits: {
     fileSize: 50 * 1024 * 1024, // 50MB max file size
@@ -84,8 +70,8 @@ export function deleteFile(filename: string): boolean {
       return true;
     }
     return false;
-  } catch (error) {
-    console.error(`Failed to delete file ${filename}:`, error);
+  } catch {
+    console.error("Failed to delete encrypted file");
     return false;
   }
 }
@@ -105,6 +91,14 @@ export function saveFile(filename: string, data: Buffer): string {
   const filePath = path.join(UPLOADS_DIR, filename);
   fs.writeFileSync(filePath, data);
   return filename;
+}
+
+/**
+ * Persist client-supplied ciphertext under an opaque filename.
+ */
+export function saveEncryptedFile(data: Buffer): string {
+  const filename = `${Date.now()}-${crypto.randomBytes(16).toString("hex")}.enc`;
+  return saveFile(filename, data);
 }
 
 /**

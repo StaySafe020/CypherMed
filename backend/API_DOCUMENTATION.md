@@ -8,6 +8,7 @@ Wallet sign-in with SIWX (Sign In With Solana, CAIP-122). Protected routes take 
 ```http
 POST /api/auth/nonce
 ```
+Only the patient owner or request requester can read a request.
 Returns `{ "nonce": "..." }`. The nonce works once and expires after 5 minutes. `/nonce` and `/verify-signature` each accept `AUTH_RATE_LIMIT_PER_MINUTE` requests (default 10) per client IP and minute, then answer `429` with `Retry-After`.
 
 ### Verify a Signed Message
@@ -64,12 +65,14 @@ Revokes the session: its access and refresh tokens stop working at once. If the 
 
 ## Patients API
 
-### List All Patients
+### List Accessible Patients
 ```bash
 GET /api/patients?limit=100&offset=0
 GET /api/patients?search=john&limit=20
 GET /api/patients?wallet=wallet_address
 ```
+
+The list is scoped to the signed-in wallet's own patient profile and patients with an active grant. Owners see their own profile details; granted wallets see only patient ID, wallet, and name. Search results are limited to those same accessible patients and include only ID, wallet, and name.
 
 Response:
 ```json
@@ -89,7 +92,7 @@ GET /api/patients/:id
 GET /api/patients/:id?includeRecords=true&includeAccessGrants=true
 ```
 
-Response includes patient info, optionally with records and access grants.
+The owner or an active grantee can view a profile. A grantee receives only patient ID, wallet, and name. Only the owner can request access-grant details. Included records for a grantee are filtered to the grant's allowed record types.
 
 ### Register New Patient
 ```bash
@@ -107,11 +110,10 @@ Content-Type: application/json
 Response:
 ```json
 {
-  "patient": {...},
-  "encryptionKey": "base64_encoded_key"
+  "patient": {...}
 }
 ```
-**Important**: Store the encryptionKey securely - it's needed to decrypt medical records.
+The server does not generate or return record-encryption keys. Generate and manage keys in a trusted client-side flow; never send keys to this API.
 
 ### Update Patient Profile
 ```bash
@@ -120,8 +122,7 @@ Content-Type: application/json
 
 {
   "name": "John Smith",
-  "emergencyContact": "+0987654321",
-  "accessor": "wallet_address" (optional)
+  "emergencyContact": "+0987654321"
 }
 ```
 
@@ -131,8 +132,7 @@ DELETE /api/patients/:id
 Content-Type: application/json
 
 {
-  "confirm": true,
-  "accessor": "wallet_address" (optional)
+  "confirm": true
 }
 ```
 
@@ -145,8 +145,7 @@ Content-Type: application/json
   "provider": "provider_wallet_address",
   "role": "Doctor|Hospital|Insurer|EmergencyResponder",
   "allowedTypes": "all|Prescription|LabResult|..." (optional, default: "all"),
-  "expiresAt": "2026-06-01T00:00:00Z" (optional),
-  "accessor": "patient_wallet" (optional)
+  "expiresAt": "2026-06-01T00:00:00Z" (optional)
 }
 ```
 
@@ -155,9 +154,7 @@ Content-Type: application/json
 DELETE /api/patients/:id/revoke-access/:grantId
 Content-Type: application/json
 
-{
-  "accessor": "patient_wallet" (optional)
-}
+{}
 ```
 
 ### Get Patient's Access Grants
@@ -213,18 +210,20 @@ Response:
 
 ### Create Medical Record
 ```bash
-# With JSON data
+# With client-encrypted JSON payload
 POST /api/records
 Content-Type: application/json
 
 {
   "patientId": "uuid",
   "recordType": "Prescription|LabResult|General|...",
-  "data": { "diagnosis": "...", "treatment": "..." },
-  "encryptionKey": "patient_encryption_key" (optional),
-  "metadata": { "notes": "..." } (optional),
-  "accessor": "wallet_address" (optional)
+  "algorithm": "AES-256-GCM",
+  "nonce": "base64-encoded-12-byte-nonce",
+  "keyReference": "non-secret-key-id",
+  "encryptedPayload": "base64-ciphertext-including-auth-tag"
 }
+
+# Plaintext `data`, arbitrary `metadata`, and encryption keys receive HTTP 400.
 
 # With file upload
 POST /api/records
@@ -232,10 +231,13 @@ Content-Type: multipart/form-data
 
 patientId: uuid
 recordType: LabResult
-file: <binary file data>
-encryptionKey: patient_key (optional)
-accessor: wallet_address (optional)
+algorithm: AES-256-GCM
+nonce: <base64-encoded 12-byte nonce>
+keyReference: <non-secret key reference>
+file: <ciphertext bytes; application/octet-stream>
 ```
+
+The client must encrypt files before uploading. The server stores only ciphertext files and deletes rejected temporary uploads. It cannot verify ciphertext authenticity without a key.
 
 ### List Records
 ```bash
@@ -258,31 +260,34 @@ Response:
 
 ### Get Single Record
 ```bash
-GET /api/records/:id?accessor=wallet
-GET /api/records/:id?accessor=wallet&decryptionKey=key&includeFile=true
+GET /api/records/:id
+GET /api/records/:id?includeFile=true
 ```
 
-Response includes record details, optionally with decrypted data and file content.
+Responses contain opaque ciphertext and its encryption envelope. `includeFile=true` returns ciphertext bytes as base64. Decrypt only in a trusted client. Supplying `decryptionKey` in any records URL is rejected with HTTP 400.
 
 ### Update Record
 ```bash
-# Update with new data
+# Update with a new client-encrypted payload
 PATCH /api/records/:id
 Content-Type: application/json
 
 {
-  "data": { "updated": "data" },
-  "encryptionKey": "patient_key" (optional),
-  "accessor": "wallet_address" (optional)
+  "algorithm": "AES-256-GCM",
+  "nonce": "base64-encoded-12-byte-nonce",
+  "keyReference": "non-secret-key-id",
+  "encryptedPayload": "base64-ciphertext-including-auth-tag"
 }
 
-# Update with new file
+# Update with a client-encrypted file
 PATCH /api/records/:id
 Content-Type: multipart/form-data
 
 file: <binary file data>
-encryptionKey: patient_key (optional)
-accessor: wallet_address (optional)
+algorithm: AES-256-GCM
+nonce: <base64-encoded 12-byte nonce>
+keyReference: <non-secret key reference>
+file: <ciphertext bytes; application/octet-stream>
 ```
 
 ### Delete Record
@@ -292,7 +297,7 @@ DELETE /api/records/:id
 Content-Type: application/json
 
 {
-  "accessor": "wallet_address" (optional)
+  "hardDelete": false
 }
 
 # Hard delete (removes file and database entry)
@@ -300,14 +305,13 @@ DELETE /api/records/:id
 Content-Type: application/json
 
 {
-  "hardDelete": true,
-  "accessor": "wallet_address" (optional)
+  "hardDelete": true
 }
 ```
 
 ### Download Record File
 ```bash
-GET /api/records/:id/download?accessor=wallet_address
+GET /api/records/:id/download
 ```
 
 Downloads the file attached to the record (if any).
@@ -358,9 +362,7 @@ PATCH /api/notifications/:id/read
 POST /api/notifications/mark-all-read
 Content-Type: application/json
 
-{
-  "wallet": "patient_wallet"
-}
+{}
 ```
 
 ### Delete Notification
@@ -407,10 +409,8 @@ Response:
 
 ### Connect to WebSocket
 ```javascript
-const socket = io('http://localhost:3000');
-
-socket.on('connect', () => {
-  socket.emit('authenticate', 'patient_wallet_address');
+const socket = io('http://localhost:3000', {
+  auth: { token: accessToken },
 });
 
 socket.on('authenticated', (data) => {
@@ -429,7 +429,7 @@ socket.on('unread_count', (data) => {
 ```
 
 ### WebSocket Events
-- `authenticate` - Authenticate with wallet address
+- Socket.IO authenticates the access token from the handshake against the active server session; clients cannot claim a wallet address
 - `authenticated` - Confirmation of authentication
 - `notification` - New notification received
 - `unread_count` - Unread notification count
@@ -451,7 +451,7 @@ Content-Type: application/json
   "expiresAt": "2026-01-15T00:00:00Z" (optional)
 }
 ```
-The requester is the signed-in wallet and its role comes from its provider registration (`POST /api/auth/provider`); a `requester` or `role` in the body is ignored. Wallets that are not registered providers get `403`, and so do providers whose `verificationStatus` is not `"verified"` (pending or rejected registrations).
+The requester is the signed-in wallet and its role comes from its provider registration (`POST /api/auth/provider`); a `requester` or `role` in the body is ignored. Wallets that are not registered providers get `403`, and so do providers whose `verificationStatus` is not `"verified"` (pending or rejected registrations). Audit actors are taken from the authenticated wallet, not request fields.
 
 ### List Access Requests
 ```bash
@@ -471,10 +471,10 @@ Content-Type: application/json
 
 {
   "allowedTypes": "all|Prescription|LabResult|VisitSummary",
-  "grantExpiresAt": "2026-02-01T00:00:00Z" (optional),
-  "approvedBy": "wallet_address" (optional)
+  "grantExpiresAt": "2026-02-01T00:00:00Z" (optional)
 }
 ```
+Only the patient owner can approve. Any actor field supplied by the caller is ignored.
 
 ### Deny Access Request
 ```bash
@@ -482,10 +482,10 @@ POST /api/access-requests/:id/deny
 Content-Type: application/json
 
 {
-  "reason": "Not authorized",
-  "deniedBy": "wallet_address" (optional)
+  "reason": "Not authorized"
 }
 ```
+Only the patient owner can deny.
 
 ### Batch Approve Requests
 ```bash
@@ -494,20 +494,19 @@ Content-Type: application/json
 
 {
   "requestIds": ["uuid1", "uuid2"],
-  "allowedTypes": "all",
-  "approvedBy": "wallet_address"
+  "allowedTypes": "all"
 }
 ```
+Every request must belong to the authenticated patient wallet; batch changes are atomic.
 
 ### Cancel Access Request
 ```bash
 DELETE /api/access-requests/:id
 Content-Type: application/json
 
-{
-  "cancelledBy": "wallet_address"
-}
+{}
 ```
+Only the requester can cancel a pending request.
 
 ---
 
@@ -613,10 +612,10 @@ Response:
     "accessGrantsIssued": 8,
     "accessRevocations": 2
   },
-  "compliance": {
-    "hipaaCompliant": true,
-    "auditTrailComplete": true,
-    "encryptionEnabled": true
+  "securityStatus": {
+    "status": "not_assessed",
+    "complianceClaim": false,
+    "encryptionVerified": false
   }
 }
 ```
@@ -667,41 +666,20 @@ Response:
 
 ## 🔐 Encryption & Security
 
-### How Encryption Works
+### Ciphertext-only API contract
 
-1. **Patient Registration**: Each patient receives a unique encryption key
-2. **Storing Records**: Medical data is encrypted with the patient's key before storage
-3. **Accessing Records**: Authorized providers need the decryption key to view sensitive data
-4. **File Security**: Uploaded files can be encrypted and stored securely
+The client must encrypt record content with AES-256-GCM before sending it. Send only the base64 ciphertext, 12-byte base64 nonce, algorithm name, and a non-secret key reference. The server stores the ciphertext and hashes its bytes; it never receives a decryption key and does not decrypt. It validates the envelope's shape, not that encryption was performed correctly.
 
-### Using Encryption
-
-**Create Encrypted Record:**
-```bash
-POST /api/records
-Content-Type: application/json
-
-{
-  "patientId": "uuid",
-  "recordType": "LabResult",
-  "data": { "bloodType": "O+", "cholesterol": 180 },
-  "encryptionKey": "patient_encryption_key_from_registration"
-}
-```
-
-**Retrieve and Decrypt:**
-```bash
-GET /api/records/:id?decryptionKey=patient_encryption_key
-```
+The web UI encrypts record title and description in the browser before sending them. Its prototype AES-GCM key is stored in browser local storage. Key recovery, secure sharing, and cross-device access are not solved; same-origin scripts can access local storage. The API cannot verify that the payload is encrypted, and the server may see plaintext if a client sends plaintext in a request. This is a Devnet demonstration, not production end-to-end encryption. Use synthetic data only.
 
 ### Security Best Practices
 
-- ✅ Store patient encryption keys securely (never in plaintext)
+- Store patient encryption keys only in trusted clients; do not send them to this API
 - ✅ Use HTTPS for all API communications
 - ✅ Validate wallet signatures for authentication
-- ✅ Log all access attempts for audit compliance
+- Record access events for debugging and auditing; this does not establish regulatory compliance
 - ✅ Implement rate limiting to prevent abuse
-- ✅ Regularly rotate encryption keys
+- Manage and rotate encryption keys only in trusted clients
 - ✅ Back up encrypted data securely
 
 ---
@@ -718,7 +696,7 @@ curl -X POST http://localhost:3000/api/patients \
     "dob": "1985-03-20"
   }'
 
-# Response includes encryptionKey - store it!
+# Response contains patient details only; the server does not create encryption keys.
 ```
 
 ### 2. Create a Medical Record
@@ -728,14 +706,10 @@ curl -X POST http://localhost:3000/api/records \
   -d '{
     "patientId": "patient_uuid",
     "recordType": "Prescription",
-    "data": {
-      "medication": "Amoxicillin",
-      "dosage": "500mg",
-      "frequency": "3x daily",
-      "duration": "7 days"
-    },
-    "encryptionKey": "patient_encryption_key",
-    "accessor": "doctor_wallet"
+    "algorithm": "AES-256-GCM",
+    "nonce": "base64-encoded-12-byte-nonce",
+    "keyReference": "non-secret-key-id",
+    "encryptedPayload": "base64-ciphertext-including-auth-tag"
   }'
 ```
 
@@ -757,8 +731,7 @@ curl -X POST http://localhost:3000/api/access-requests/:request_id/approve \
   -H "Content-Type: application/json" \
   -d '{
     "allowedTypes": "all",
-    "grantExpiresAt": "2026-12-31T23:59:59Z",
-    "approvedBy": "patient_wallet"
+    "grantExpiresAt": "2026-12-31T23:59:59Z"
   }'
 ```
 
@@ -797,8 +770,8 @@ curl http://localhost:3000/health
 - All timestamps are in ISO 8601 format
 - Pagination defaults: `limit=100`, `offset=0`
 - All audit events are logged automatically
-- Soft deletes preserve data for compliance
+- Soft deletes mark records as deleted; this does not establish regulatory compliance
 - Hard deletes permanently remove files and database entries
-- File uploads support: PDF, JPEG, PNG, GIF, DICOM, TXT, JSON, XML
+- Medical files must be encrypted client-side and uploaded as application/octet-stream ciphertext
 - Maximum file size: 50MB
-- Encryption uses AES-256-GCM with PBKDF2 key derivation
+- The server does not encrypt, decrypt, or receive record-encryption keys
