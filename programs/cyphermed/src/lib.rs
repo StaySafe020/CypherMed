@@ -197,28 +197,18 @@ pub mod cyphermed {
     // Emergency Profile System
     // ========================
 
-    /// Create an emergency profile with critical medical info
+    /// Create metadata for an encrypted emergency profile
     pub fn create_emergency_profile(
         ctx: Context<CreateEmergencyProfile>,
-        blood_type: Option<String>,
-        allergies: Option<String>,
-        current_medications: Option<String>,
-        chronic_conditions: Option<String>,
-        emergency_instructions: Option<String>,
-        is_organ_donor: bool,
-        dnr_status: bool,
+        encrypted_profile_hash: [u8; 32],
+        version: u16,
         primary_physician: Option<Pubkey>,
         insurance_info_hash: Option<String>,
     ) -> Result<()> {
         instructions::create_emergency_profile(
             ctx,
-            blood_type,
-            allergies,
-            current_medications,
-            chronic_conditions,
-            emergency_instructions,
-            is_organ_donor,
-            dnr_status,
+            encrypted_profile_hash,
+            version,
             primary_physician,
             insurance_info_hash,
         )
@@ -227,25 +217,15 @@ pub mod cyphermed {
     /// Update an existing emergency profile
     pub fn update_emergency_profile(
         ctx: Context<UpdateEmergencyProfile>,
-        blood_type: Option<String>,
-        allergies: Option<String>,
-        current_medications: Option<String>,
-        chronic_conditions: Option<String>,
-        emergency_instructions: Option<String>,
-        is_organ_donor: Option<bool>,
-        dnr_status: Option<bool>,
+        encrypted_profile_hash: [u8; 32],
+        version: u16,
         primary_physician: Option<Pubkey>,
         insurance_info_hash: Option<String>,
     ) -> Result<()> {
         instructions::update_emergency_profile(
             ctx,
-            blood_type,
-            allergies,
-            current_medications,
-            chronic_conditions,
-            emergency_instructions,
-            is_organ_donor,
-            dnr_status,
+            encrypted_profile_hash,
+            version,
             primary_physician,
             insurance_info_hash,
         )
