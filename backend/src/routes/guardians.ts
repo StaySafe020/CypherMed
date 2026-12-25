@@ -3,6 +3,12 @@ import prisma from "../prisma";
 
 const router = Router();
 
+function authenticatedWallet(req: Request): string | null {
+  const wallet = (req as Request & { user?: { walletAddress?: unknown } }).user
+    ?.walletAddress;
+  return typeof wallet === "string" ? wallet : null;
+}
+
 // Register a guardian for a minor patient
 router.post("/", async (req: Request, res: Response) => {
   try {
@@ -62,7 +68,7 @@ router.post("/", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId,
-        accessor: guardianWallet,
+        accessor: authenticatedWallet(req)!,
         action: "guardian_assigned",
         success: true,
         reason: `Guardian assigned with relationship: ${relationship}`,
@@ -130,8 +136,6 @@ router.get("/wards/:guardianWallet", async (req: Request, res: Response) => {
 router.post("/:id/revoke", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { revokedBy } = req.body;
-
     const guardian = await prisma.guardian.findUnique({ where: { id } });
     if (!guardian) {
       return res.status(404).json({ error: "Guardian not found" });
@@ -149,7 +153,7 @@ router.post("/:id/revoke", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId: guardian.patientId,
-        accessor: revokedBy || "system",
+        accessor: authenticatedWallet(req)!,
         action: "guardian_revoked",
         success: true,
         reason: `Guardian access revoked for ${guardian.guardianWallet}`,
@@ -209,7 +213,7 @@ router.post("/transfer/:patientId", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId,
-        accessor: "system",
+        accessor: authenticatedWallet(req)!,
         action: "guardian_transfer_complete",
         success: true,
         reason: "Patient reached 18 years - full control transferred",

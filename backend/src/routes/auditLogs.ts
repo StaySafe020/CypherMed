@@ -431,10 +431,10 @@ router.get("/compliance/report", async (req: Request, res: Response) => {
         accessGrantsIssued: accessGrants,
         accessRevocations,
       },
-      compliance: {
-        hipaaCompliant: true,
-        auditTrailComplete: true,
-        encryptionEnabled: true,
+      securityStatus: {
+        status: "not_assessed",
+        complianceClaim: false,
+        encryptionVerified: false,
       },
     };
 

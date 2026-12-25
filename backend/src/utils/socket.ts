@@ -1,6 +1,8 @@
 import { Server as SocketIOServer } from "socket.io";
 import { Server as HTTPServer } from "http";
+import jwt, { JwtPayload } from "jsonwebtoken";
 import prisma from "../prisma";
+import { readJwtSecret, sessionStore, walletOf } from "../auth/siwx";
 
 // Store connected clients by wallet address
 const connectedClients = new Map<string, string[]>(); // wallet -> socketIds[]
@@ -10,65 +12,91 @@ export let io: SocketIOServer;
 /**
  * Initialize Socket.IO server
  */
-export function initializeSocketIO(httpServer: HTTPServer) {
+export function initializeSocketIO(
+  httpServer: HTTPServer,
+  allowedOrigins: string[]
+) {
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: "*", // Configure this properly in production
+      origin: allowedOrigins,
       methods: ["GET", "POST"],
     },
   });
 
+  io.use(async (socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (typeof token !== "string") {
+      return next(new Error("Authentication required"));
+    }
+
+    try {
+      const claims = jwt.verify(token, readJwtSecret(), {
+        algorithms: ["HS256"],
+      }) as JwtPayload;
+      if (
+        claims.type !== "access" ||
+        typeof claims.sid !== "string" ||
+        typeof claims.walletAddress !== "string"
+      ) {
+        return next(new Error("Invalid or expired token"));
+      }
+
+      const session = await sessionStore.get(claims.sid);
+      if (
+        !session ||
+        walletOf(session.session.address) !== claims.walletAddress
+      ) {
+        return next(new Error("Session expired or revoked"));
+      }
+      socket.data.walletAddress = claims.walletAddress;
+      next();
+    } catch {
+      next(new Error("Invalid or expired token"));
+    }
+  });
+
   io.on("connection", (socket) => {
-    console.log(`Client connected: ${socket.id}`);
-
-    // Client authenticates with wallet address
-    socket.on("authenticate", (wallet: string) => {
-      if (!wallet) {
-        socket.emit("error", { message: "Wallet address required" });
-        return;
-      }
-
-      // Store socket ID for this wallet
-      if (!connectedClients.has(wallet)) {
-        connectedClients.set(wallet, []);
-      }
-      connectedClients.get(wallet)!.push(socket.id);
-
-      // Join a room for this wallet
-      socket.join(wallet);
-
-      console.log(`Authenticated wallet ${wallet} with socket ${socket.id}`);
-      socket.emit("authenticated", { wallet, socketId: socket.id });
-
-      // Send unread notification count
-      sendUnreadCount(wallet);
-    });
+    const wallet = socket.data.walletAddress as string;
+    if (!connectedClients.has(wallet)) connectedClients.set(wallet, []);
+    connectedClients.get(wallet)!.push(socket.id);
+    socket.join(wallet);
+    socket.emit("authenticated", { wallet, socketId: socket.id });
+    sendUnreadCount(wallet);
 
     // Mark notification as read
-    socket.on(
-      "mark_read",
-      async (data: { notificationId: string; wallet: string }) => {
-        try {
-          await prisma.notification.update({
-            where: { id: data.notificationId },
-            data: { read: true, readAt: new Date() },
-          });
-
-          // Send updated count
-          sendUnreadCount(data.wallet);
-        } catch (error) {
-          socket.emit("error", {
-            message: "Failed to mark notification as read",
-          });
+    socket.on("mark_read", async (data: { notificationId?: unknown }) => {
+      try {
+        if (typeof data?.notificationId !== "string") {
+          socket.emit("error", { message: "Notification ID required" });
+          return;
         }
+        const patient = await prisma.patient.findUnique({
+          where: { wallet },
+          select: { id: true },
+        });
+        if (!patient) {
+          socket.emit("error", { message: "Patient not found" });
+          return;
+        }
+        const result = await prisma.notification.updateMany({
+          where: { id: data.notificationId, patientId: patient.id },
+          data: { read: true, readAt: new Date() },
+        });
+        if (result.count !== 1) {
+          socket.emit("error", { message: "Notification not found" });
+          return;
+        }
+        sendUnreadCount(wallet);
+      } catch {
+        socket.emit("error", { message: "Failed to mark notification as read" });
       }
-    );
+    });
 
     // Mark all as read
-    socket.on("mark_all_read", async (data: { wallet: string }) => {
+    socket.on("mark_all_read", async () => {
       try {
         const patient = await prisma.patient.findUnique({
-          where: { wallet: data.wallet },
+          where: { wallet },
         });
 
         if (patient) {
@@ -84,16 +112,14 @@ export function initializeSocketIO(httpServer: HTTPServer) {
           });
 
           // Send updated count
-          sendUnreadCount(data.wallet);
+          sendUnreadCount(wallet);
         }
-      } catch (error) {
+      } catch {
         socket.emit("error", { message: "Failed to mark all as read" });
       }
     });
 
     socket.on("disconnect", () => {
-      console.log(`Client disconnected: ${socket.id}`);
-
       // Remove socket from connected clients
       for (const [wallet, socketIds] of connectedClients.entries()) {
         const index = socketIds.indexOf(socket.id);
@@ -154,8 +180,8 @@ export async function sendUnreadCount(wallet: string) {
 
       io.to(wallet).emit("unread_count", { count: unreadCount });
     }
-  } catch (error) {
-    console.error("Failed to send unread count:", error);
+  } catch {
+    console.error("Failed to send unread count");
   }
 }
 

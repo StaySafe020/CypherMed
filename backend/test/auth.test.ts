@@ -13,7 +13,9 @@ import { buildMessage, generateNonce } from "@tuwaio/siwx-core";
 import prisma from "../src/prisma";
 import authRouter, { verifyToken } from "../src/routes/auth";
 import accessRequestsRouter from "../src/routes/accessRequests";
-import { readJwtSecret, siwxPolicy } from "../src/auth/siwx";
+import patientsRouter from "../src/routes/patients";
+import recordsRouter from "../src/routes/records";
+import { frontendOrigins, readJwtSecret, siwxPolicy } from "../src/auth/siwx";
 import { createRateLimiter } from "../src/auth/rateLimit";
 
 const DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
@@ -43,7 +45,7 @@ function newWallet() {
 type Wallet = ReturnType<typeof newWallet>;
 
 async function request(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   { body, token }: { body?: unknown; token?: string } = {}
 ) {
@@ -71,7 +73,7 @@ async function signIn(
   wallet: Wallet,
   options: {
     domain?: string;
-    chainId?: string;
+    chainId?: typeof DEVNET | typeof MAINNET;
     nonce?: string;
     withExpiration?: boolean;
     signer?: Wallet;
@@ -86,7 +88,7 @@ async function signIn(
     statement: "Sign in to CypherMed.",
     uri: `http://${domain}`,
     version: "1",
-    chainId: chainId as `${string}:${string}`,
+    chainId,
     nonce: options.nonce ?? (await issueNonce()),
     issuedAt: issuedAt.toISOString(),
     ...(options.withExpiration === false
@@ -115,6 +117,8 @@ before(async () => {
   app.get("/api/me", verifyToken, (req, res) =>
     res.json({ user: (req as any).user })
   );
+  app.use("/api/patients", verifyToken, patientsRouter);
+  app.use("/api/records", verifyToken, recordsRouter);
   app.use("/api/access-requests", verifyToken, accessRequestsRouter);
   server = app.listen(0);
   await once(server, "listening");
@@ -127,6 +131,12 @@ after(async () => {
     select: { id: true },
   });
   const patientIds = patients.map((patient) => patient.id);
+  await prisma.record.deleteMany({
+    where: { patientId: { in: patientIds } },
+  });
+  await prisma.accessGrantOffchain.deleteMany({
+    where: { patientId: { in: patientIds } },
+  });
   await prisma.notification.deleteMany({
     where: { patientId: { in: patientIds } },
   });
@@ -275,6 +285,17 @@ describe("other sign-in checks", () => {
       "https://b.example.com",
     ]);
     assert.throws(() => siwxPolicy({ SIWX_ALLOWED_ORIGINS: "not a url" }));
+  });
+
+  it("uses the configured frontend origins for CORS and requires production configuration", () => {
+    assert.deepEqual(
+      frontendOrigins({
+        NODE_ENV: "production",
+        SIWX_ALLOWED_ORIGINS: "https://app.example.com,https://admin.example.com",
+      }).map((origin) => origin.origin),
+      ["https://app.example.com", "https://admin.example.com"]
+    );
+    assert.throws(() => frontendOrigins({ NODE_ENV: "production" }));
   });
 
   it("requires a JWT secret of at least 32 characters", () => {
@@ -491,6 +512,164 @@ describe("rate limits", () => {
     } finally {
       close();
     }
+  });
+
+  describe("record and access-request permissions", () => {
+    async function signedInWallet() {
+      const wallet = newWallet();
+      const session = await signIn(wallet);
+      assert.equal(session.status, 200);
+      return {
+        wallet,
+        token: session.body.accessToken as string,
+        patientId: session.body.user.id as string,
+      };
+    }
+
+    function encryptedPayload() {
+      return {
+        algorithm: "AES-256-GCM",
+        nonce: Buffer.alloc(12, 7).toString("base64"),
+        keyReference: "test-key-v1",
+        encryptedPayload: Buffer.alloc(16, 9).toString("base64"),
+      };
+    }
+
+    it("rejects plaintext record writes and accepts ciphertext-only payloads", async () => {
+      const owner = await signedInWallet();
+      const plaintext = await request("POST", "/api/records", {
+        token: owner.token,
+        body: {
+          patientId: owner.patientId,
+          recordType: "General",
+          data: { synthetic: "plaintext" },
+        },
+      });
+      assert.equal(plaintext.status, 400);
+
+      const encrypted = await request("POST", "/api/records", {
+        token: owner.token,
+        body: {
+          patientId: owner.patientId,
+          recordType: "General",
+          ...encryptedPayload(),
+        },
+      });
+      assert.equal(encrypted.status, 201);
+      assert.equal(encrypted.body.metadata.encryptedPayload, encryptedPayload().encryptedPayload);
+      assert.equal("originalData" in encrypted.body.metadata, false);
+    });
+
+    it("denies another wallet record create, update, and delete", async () => {
+      const owner = await signedInWallet();
+      const other = await signedInWallet();
+      const existing = await prisma.record.create({
+        data: {
+          patientId: owner.patientId,
+          recordType: "General",
+          dataHash: "synthetic-test-hash",
+          metadata: {
+            encryption: {
+              algorithm: "AES-256-GCM",
+              nonce: encryptedPayload().nonce,
+              keyReference: "test-key-v1",
+            },
+            encryptedPayload: encryptedPayload().encryptedPayload,
+          },
+        },
+      });
+
+      const create = await request("POST", "/api/records", {
+        token: other.token,
+        body: {
+          patientId: owner.patientId,
+          recordType: "General",
+          ...encryptedPayload(),
+        },
+      });
+      assert.equal(create.status, 403);
+
+      const update = await request("PATCH", `/api/records/${existing.id}`, {
+        token: other.token,
+        body: encryptedPayload(),
+      });
+      assert.equal(update.status, 403);
+
+      const remove = await request("DELETE", `/api/records/${existing.id}`, {
+        token: other.token,
+        body: { hardDelete: true },
+      });
+      assert.equal(remove.status, 403);
+    });
+
+    it("denies reads after an access grant is revoked", async () => {
+      const owner = await signedInWallet();
+      const provider = await signedInWallet();
+      const record = await prisma.record.create({
+        data: {
+          patientId: owner.patientId,
+          recordType: "General",
+          dataHash: "synthetic-test-hash",
+          metadata: {
+            encryption: {
+              algorithm: "AES-256-GCM",
+              nonce: encryptedPayload().nonce,
+              keyReference: "test-key-v1",
+            },
+            encryptedPayload: encryptedPayload().encryptedPayload,
+          },
+        },
+      });
+      const grant = await prisma.accessGrantOffchain.create({
+        data: {
+          patientId: owner.patientId,
+          provider: provider.wallet.address.toString(),
+          role: "doctor",
+          allowedTypes: "all",
+        },
+      });
+
+      const beforeRevoke = await request("GET", `/api/records/${record.id}`, {
+        token: provider.token,
+      });
+      assert.equal(beforeRevoke.status, 200);
+
+      const revoked = await request(
+        "DELETE",
+        `/api/patients/${owner.patientId}/revoke-access/${grant.id}`,
+        { token: owner.token }
+      );
+      assert.equal(revoked.status, 200);
+
+      const afterRevoke = await request("GET", `/api/records/${record.id}`, {
+        token: provider.token,
+      });
+      assert.equal(afterRevoke.status, 403);
+    });
+
+    it("denies batch approval by a wallet that does not own the request's patient", async () => {
+      const owner = await signedInWallet();
+      const other = await signedInWallet();
+      const accessRequest = await prisma.accessRequest.create({
+        data: {
+          patientId: owner.patientId,
+          requester: other.wallet.address.toString(),
+          role: "doctor",
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+
+      const result = await request("POST", "/api/access-requests/batch/approve", {
+        token: other.token,
+        body: { requestIds: [accessRequest.id], approvedBy: owner.wallet.address.toString() },
+      });
+      assert.equal(result.status, 403);
+      assert.equal(
+        (await prisma.accessRequest.findUnique({ where: { id: accessRequest.id } }))
+          ?.status,
+        "pending"
+      );
+    });
   });
 
   it("lets the client back in when the window ends", async () => {
