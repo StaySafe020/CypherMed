@@ -76,6 +76,28 @@ curl -i \
 
 The response contains opaque ciphertext. Decryption is a client responsibility; the backend has no decryption endpoint.
 
+## Review legacy records and upload files (read-only)
+
+Before reusing an old local demo database, inspect it without deleting anything:
+
+```sql
+SELECT r."id", r."patientId",
+       array_agg(k.key ORDER BY k.key) AS unrecognized_metadata_keys
+FROM "Record" AS r
+CROSS JOIN LATERAL jsonb_object_keys(r."metadata"::jsonb) AS k(key)
+WHERE r."metadata" IS NOT NULL
+  AND k.key NOT IN ('encryption', 'encryptedPayload', 'fileInfo', 'deleted', 'deletedAt')
+GROUP BY r."id", r."patientId";
+```
+
+List candidate files without opening their contents, and compare them against database `storagePath` values:
+
+```bash
+find backend/uploads -type f -printf '%p %s bytes\n' 2>/dev/null
+```
+
+Neither query deletes data. Stop the demo and manually review confirmed synthetic legacy plaintext only in the isolated local database/files before any purge. Do not point cleanup work at production. Earlier metadata keys and file extensions cannot prove whether a payload is plaintext or ciphertext.
+
 ## Typecheck/build
 
 ```bash

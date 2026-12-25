@@ -560,6 +560,40 @@ describe("rate limits", () => {
       assert.equal("originalData" in encrypted.body.metadata, false);
     });
 
+    it("omits legacy plaintext fields from record API metadata responses", async () => {
+      const owner = await signedInWallet();
+      const payload = encryptedPayload();
+      const record = await prisma.record.create({
+        data: {
+          patientId: owner.patientId,
+          recordType: "General",
+          dataHash: "synthetic-legacy-test-hash",
+          metadata: {
+            encryption: {
+              algorithm: payload.algorithm,
+              nonce: payload.nonce,
+              keyReference: payload.keyReference,
+            },
+            encryptedPayload: payload.encryptedPayload,
+            originalData: { diagnosis: "synthetic legacy value" },
+            data: { notes: "synthetic legacy value" },
+            allergies: ["synthetic legacy value"],
+          },
+        },
+      });
+
+      const response = await request("GET", `/api/records/${record.id}`, {
+        token: owner.token,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(Object.keys(response.body.metadata).sort(), [
+        "encryptedPayload",
+        "encryption",
+      ]);
+      assert.equal("originalData" in response.body.metadata, false);
+      assert.equal("allergies" in response.body.metadata, false);
+    });
+
     it("denies another wallet record create, update, and delete", async () => {
       const owner = await signedInWallet();
       const other = await signedInWallet();

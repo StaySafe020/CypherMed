@@ -63,7 +63,7 @@ The following are out of scope:
 - The prototype browser key is stored in local storage; key recovery, secure sharing, and cross-device access are not solved
 - The server may see plaintext if a client sends it in a request; rejecting known plaintext fields does not undo request receipt
 - Browser-side encryption here is not a production end-to-end encryption system; do not send real patient data or keys
-- Emergency access requires explicit justification and creates a permanent, immutable audit trail
+- Emergency-access audit events are stored as off-chain backend database records and can be changed or deleted. The backend does not establish an immutable on-chain proof for these events.
 - 43 custom error codes enforce strict input validation on all state-changing operations
 
 ## Disclosure Policy
@@ -75,3 +75,29 @@ We follow responsible disclosure. Once a fix is deployed, we will publish a publ
 Use synthetic data only. Earlier prototype versions could store plaintext record JSON and files; legacy database rows or upload files may still contain plaintext. Purge old prototype data and upload files before reuse, and do not connect this prototype to real patient data.
 
 The current encryption flow is an experimental demonstration only. Local storage is accessible to same-origin scripts, and a lost browser key makes the record content unrecoverable. No clinical, production, or compliance use is supported.
+
+### Legacy Data Review Before Demo Reuse
+
+This is a read-only checklist; the repository does not automatically purge records or files. Point commands only at a separate local test/demo database, never production:
+
+1. Inspect record metadata for legacy plaintext keys:
+
+   ```sql
+   SELECT r."id", r."patientId",
+          array_agg(k.key ORDER BY k.key) AS unrecognized_metadata_keys
+   FROM "Record" AS r
+   CROSS JOIN LATERAL jsonb_object_keys(r."metadata"::jsonb) AS k(key)
+   WHERE r."metadata" IS NOT NULL
+     AND k.key NOT IN ('encryption', 'encryptedPayload', 'fileInfo', 'deleted', 'deletedAt')
+   GROUP BY r."id", r."patientId";
+   ```
+
+2. Inventory upload paths without reading file contents:
+
+   ```bash
+   find backend/uploads -type f -printf '%p %s bytes\n' 2>/dev/null
+   ```
+
+   Compare the inventory with `"Record"."storagePath"` values. Treat files without a known ciphertext envelope or an opaque `.enc` name as unverified, not automatically safe or disposable.
+
+3. Stop the local demo, make a protected backup if retention is required, review candidates with the data owner, and manually remove confirmed synthetic legacy plaintext from the isolated demo database and upload directory. Re-run the read-only queries and verify that the API only returns sanitized metadata. Do not point cleanup tools at production data.

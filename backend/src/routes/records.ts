@@ -115,12 +115,13 @@ function safeRecordMetadata(value: unknown): Record<string, unknown> {
 
   const safe: Record<string, unknown> = {};
   const encryption = value.encryption;
+  let validEncryption: EncryptionMetadata | null = null;
   if (isRecord(encryption)) {
-    const checkedEncryption = getEncryptionMetadata(encryption);
-    if (checkedEncryption) safe.encryption = checkedEncryption;
+    validEncryption = getEncryptionMetadata(encryption);
+    if (validEncryption) safe.encryption = validEncryption;
   }
 
-  if (isBase64(value.encryptedPayload)) {
+  if (validEncryption && isBase64(value.encryptedPayload)) {
     safe.encryptedPayload = value.encryptedPayload;
   }
   if (isRecord(value.fileInfo) && typeof value.fileInfo.size === "number") {

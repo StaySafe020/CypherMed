@@ -771,7 +771,7 @@ curl http://localhost:3000/health
 - Pagination defaults: `limit=100`, `offset=0`
 - All audit events are logged automatically
 - Soft deletes mark records as deleted; this does not establish regulatory compliance
-- Hard deletes permanently remove files and database entries
+- Hard deletes request removal from the database and local upload directory; backups and storage-level recovery are outside this API's guarantees
 - Medical files must be encrypted client-side and uploaded as application/octet-stream ciphertext
 - Maximum file size: 50MB
 - The server does not encrypt, decrypt, or receive record-encryption keys
