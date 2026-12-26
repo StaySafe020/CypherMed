@@ -5,11 +5,11 @@ use anchor_lang::prelude::*;
 /// Create or initialize an emergency profile for a patient
 /// This stores metadata for encrypted data accessible during break-glass emergencies
 pub fn create_emergency_profile(
-   ctx: Context<CreateEmergencyProfile>,
-   encrypted_profile_hash: [u8; 32],
-   version: u16,
-   primary_physician: Option<Pubkey>,
-   insurance_info_hash: Option<String>,
+    ctx: Context<CreateEmergencyProfile>,
+    encrypted_profile_hash: [u8; 32],
+    version: u16,
+    primary_physician: Option<Pubkey>,
+    insurance_info_hash: Option<String>,
 ) -> Result<()> {
     let patient = &ctx.accounts.patient;
     let profile = &mut ctx.accounts.emergency_profile;
