@@ -8,7 +8,6 @@ Wallet sign-in with SIWX (Sign In With Solana, CAIP-122). Protected routes take 
 ```http
 POST /api/auth/nonce
 ```
-Only the patient owner or request requester can read a request.
 Returns `{ "nonce": "..." }`. The nonce works once and expires after 5 minutes. `/nonce` and `/verify-signature` each accept `AUTH_RATE_LIMIT_PER_MINUTE` requests (default 10) per client IP and minute, then answer `429` with `Retry-After`.
 
 ### Verify a Signed Message
@@ -408,13 +407,17 @@ Response:
 ## 🔌 WebSocket Real-Time Notifications
 
 ### Connect to WebSocket
+Connect with the access token of the sign-in (`accessToken` of `POST /api/auth/verify-signature`). The server refuses the connection without a valid token of an active session, and the socket receives only the notifications of the token's wallet.
 ```javascript
-const socket = io('http://localhost:3000', {
-  auth: { token: accessToken },
+const socket = io('http://localhost:3000', { auth: { token: accessToken } });
+
+socket.on('connect_error', (err) => {
+  // "Authentication required", "Invalid or expired token" or "Session expired or revoked"
+  console.error(err.message);
 });
 
 socket.on('authenticated', (data) => {
-  console.log('Connected:', data);
+  console.log('Connected as', data.wallet);
 });
 
 socket.on('notification', (notification) => {
@@ -427,14 +430,16 @@ socket.on('unread_count', (data) => {
   console.log('Unread:', data.count);
 });
 ```
+The server closes the socket when the access token expires and when the session logs out (`POST /api/auth/logout`); reconnect with a fresh token after a refresh.
 
 ### WebSocket Events
 - Socket.IO authenticates the access token from the handshake against the active server session; clients cannot claim a wallet address
-- `authenticated` - Confirmation of authentication
+- `authenticated` - Sent after connection with the wallet of the token
+- `authenticate` - Optional; answers with `authenticated` again; any client-supplied wallet is ignored
 - `notification` - New notification received
 - `unread_count` - Unread notification count
-- `mark_read` - Mark notification as read
-- `mark_all_read` - Mark all as read
+- `mark_read` - `{ notificationId }`: mark a notification of the signed-in wallet as read (`error` "Notification not found" otherwise)
+- `mark_all_read` - Mark all notifications of the signed-in wallet as read
 
 ---
 
@@ -463,6 +468,7 @@ GET /api/access-requests?requester=wallet_address
 ```bash
 GET /api/access-requests/:id
 ```
+Only the patient owner or request requester can read a request.
 
 ### Approve Access Request
 ```bash

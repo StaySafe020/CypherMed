@@ -4,6 +4,8 @@ import { Prisma } from "@prisma/client";
 import { generateNonce } from "@tuwaio/siwx-core";
 import prisma from "../prisma";
 import { createRateLimiter } from "../auth/rateLimit";
+import { checkAccessToken } from "../auth/tokens";
+import { disconnectSession } from "../utils/socket";
 import { PROVIDER_ROLES, isProviderRole, roleOf } from "../auth/roles";
 import {
   NONCE_TTL_SECONDS,
@@ -199,17 +201,11 @@ export async function verifyToken(
         .json({ error: "Missing or invalid authorization header" });
     }
 
-    const token = authHeader.substring(7);
-    decoded = jwt.verify(token, JWT_SECRET, {
-      algorithms: ["HS256"],
-    }) as JwtPayload;
-    if (decoded.type !== "access" || typeof decoded.sid !== "string") {
-      return res.status(401).json({ error: "Invalid or expired token" });
+    const check = await checkAccessToken(authHeader.substring(7));
+    if ("error" in check) {
+      return res.status(401).json({ error: check.error });
     }
-
-    if (!(await sessionStore.get(decoded.sid))) {
-      return res.status(401).json({ error: "Session expired or revoked" });
-    }
+    decoded = check.claims;
   } catch (err: any) {
     return res.status(401).json({ error: "Invalid or expired token" });
   }
@@ -305,11 +301,13 @@ router.post("/provider", verifyToken, async (req: Request, res: Response) => {
 });
 
 /**
- * Revoke the session of the access token: it and its refresh token stop working
+ * Revoke the session of the access token: it and its refresh token stop working, and its live sockets close
  */
 router.post("/logout", verifyToken, async (req: Request, res: Response) => {
   try {
-    await sessionStore.revoke((req as any).user.sid);
+    const { sid } = (req as any).user;
+    await sessionStore.revoke(sid);
+    await disconnectSession(sid);
     res.json({ success: true });
   } catch (err: any) {
     console.error("Logout failed");
