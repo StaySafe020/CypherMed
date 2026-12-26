@@ -34,7 +34,7 @@ export async function createNotification(params: CreateNotificationParams) {
     });
 
     if (!patient) {
-      console.error(`Patient not found for wallet: ${params.patientWallet}`);
+      console.error("Patient not found for notification");
       return null;
     }
 
@@ -67,8 +67,8 @@ export async function createNotification(params: CreateNotificationParams) {
     await sendUnreadCount(params.patientWallet);
 
     return notification;
-  } catch (error) {
-    console.error("Failed to create notification:", error);
+  } catch {
+    console.error("Failed to create notification");
     return null;
   }
 }

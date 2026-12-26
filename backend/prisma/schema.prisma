@@ -33,9 +33,9 @@ model Record {
   patientId   String
   patient     Patient  @relation(fields: [patientId], references: [id])
   recordType  String
-  dataHash    String // hash of encrypted blob
-  storagePath String? // object store path or CID
-  metadata    Json?
+  dataHash    String // SHA-256 hash of ciphertext bytes
+  storagePath String? // Path to a client-encrypted ciphertext file
+  metadata    Json?    // Ciphertext and encryption envelope only; never plaintext or keys
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

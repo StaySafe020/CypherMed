@@ -1,7 +1,7 @@
 import { Server as SocketIOServer } from "socket.io";
 import { Server as HTTPServer } from "http";
 import prisma from "../prisma";
-import { sessionStore } from "../auth/siwx";
+import { frontendOrigins, sessionStore } from "../auth/siwx";
 import { checkAccessToken } from "../auth/tokens";
 
 // Store connected clients by wallet address
@@ -19,10 +19,13 @@ const MAX_TIMER_MS = 2_147_483_647;
  * without a valid token of an active session, and the socket only ever joins the room of the token's wallet: the
  * wallet is never taken from the client. The socket is closed when the token expires or the session logs out.
  */
-export function initializeSocketIO(httpServer: HTTPServer) {
+export function initializeSocketIO(
+  httpServer: HTTPServer,
+  allowedOrigins: string[] = frontendOrigins().map((origin) => origin.origin)
+) {
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: "*", // The token in the handshake authenticates the client, not its origin
+      origin: allowedOrigins,
       methods: ["GET", "POST"],
     },
   });
@@ -41,7 +44,7 @@ export function initializeSocketIO(httpServer: HTTPServer) {
       socket.data.sid = check.claims.sid;
       socket.data.expiresAt = (check.claims.exp ?? 0) * 1000;
       next();
-    } catch (err) {
+    } catch {
       next(new Error("Authentication failed"));
     }
   });
@@ -78,7 +81,6 @@ export function initializeSocketIO(httpServer: HTTPServer) {
       return false;
     }
 
-    // Mark one notification of the signed-in wallet as read
     socket.on("mark_read", async (data: { notificationId?: unknown }) => {
       try {
         if (!(await sessionActive())) return;
@@ -100,14 +102,13 @@ export function initializeSocketIO(httpServer: HTTPServer) {
 
         // Send updated count
         sendUnreadCount(wallet);
-      } catch (error) {
+      } catch {
         socket.emit("error", {
           message: "Failed to mark notification as read",
         });
       }
     });
 
-    // Mark all notifications of the signed-in wallet as read
     socket.on("mark_all_read", async () => {
       try {
         if (!(await sessionActive())) return;
@@ -130,7 +131,7 @@ export function initializeSocketIO(httpServer: HTTPServer) {
           // Send updated count
           sendUnreadCount(wallet);
         }
-      } catch (error) {
+      } catch {
         socket.emit("error", { message: "Failed to mark all as read" });
       }
     });

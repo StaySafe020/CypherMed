@@ -1,35 +1,31 @@
-# Lifetime Medical Records System
+# Prototype Birth Registration and Guardian Notes
 
 ## 🎯 Overview
 
-CypherMed now supports **birth-to-lifetime** medical record management, ensuring no one loses their health history. Records start at birth and follow patients throughout their lives.
+This document describes prototype birth-registration and guardian endpoints/models. It does not establish continuous lifetime records, clinical continuity, or real-world guardian authority. Use synthetic data only. Birth-registration fields are stored in the backend database as ordinary fields; this flow is not client-side encrypted.
 
 ---
 
-## ✨ Key Features
+## Prototype Behaviors and Limitations
 
 ### 1. **Birth Registration**
-- Hospital registers newborn with birth certificate ID
+- The endpoint accepts a client-supplied birth registration, including a `registeredBy` value; it does not verify a hospital, clinic, or institutional partnership
 - Guardian (parent) automatically assigned
-- First medical record created atomically
+- A birth-record database row is created, but does not prove an immutable or on-chain birth record
 - Temporary wallet until child can manage their own
 
 ### 2. **Guardian Management**
-- Parents/guardians control minor's medical records
-- Permissions: view, create, approve access requests
-- Auto-expires when child turns 18
-- Multiple guardians supported (both parents, legal guardian)
+- Guardian records include view/create/approve flags; these values do not independently establish legal authority or enforce access across all routes
+- Expiration is stored as data; this prototype does not provide a verified automatic lifecycle transfer
+- Multiple guardian rows may be stored, but a complete family-management workflow is not established
 
 ### 3. **Age-Based Control Transfer**
-- Guardian has full control (0-17 years)
-- At 18: automatic transfer to patient
-- Guardian access revoked, patient takes ownership
-- Audit trail of transfer event
+- A transfer endpoint can be invoked for patients that pass its age check
+- It updates the patient/guardian state; it does not establish legal ownership or prove that all access paths enforce the transfer
+- Audit events for this operation are off-chain mutable backend records
 
 ### 4. **Family Linking**
-- Parents can be patients in the system too
-- Family medical history tracking
-- Sibling records linkable for hereditary conditions
+- Family medical-history tracking and sibling record linking are not implemented
 
 ---
 
@@ -215,7 +211,7 @@ PATCH /api/birth-registrations/:patientId/assign-wallet
 - ✅ **Guardian permissions** granular (view/create/approve)
 - ✅ **Auto-expiration** at age 18 prevents stale access
 - ✅ **Audit trail** of all guardian actions
-- ✅ **Immutable birth certificate** on blockchain (future)
+- Future consideration: anchoring a birth-certificate hash on-chain; this is not implemented and no immutability claim is made
 
 ---
 

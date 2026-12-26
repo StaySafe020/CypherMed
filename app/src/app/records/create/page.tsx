@@ -6,6 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useAuthStore } from "@/store/authStore";
 import { createRecordFromForm } from "@/lib/api";
+import { encryptRecordContent } from "@/lib/recordEncryption";
 
 export default function CreateRecordPage() {
   const router = useRouter();
@@ -16,7 +17,6 @@ export default function CreateRecordPage() {
   const [recordType, setRecordType] = useState("General");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [file, setFile] = useState<File | null>(null);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -41,16 +41,17 @@ export default function CreateRecordPage() {
         throw new Error("Wallet not connected");
       }
 
-      await createRecordFromForm(walletAddress, {
-        recordType,
+      const envelope = await encryptRecordContent(walletAddress, {
         title,
         description,
       });
+      await createRecordFromForm(walletAddress, { recordType, ...envelope });
 
       router.push("/records");
-    } catch (err) {
-      setError("Failed to create record");
-      console.error("Error creating record:", err);
+    } catch {
+      setError(
+        "Record creation failed. Check the encrypted payload and try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -86,7 +87,7 @@ export default function CreateRecordPage() {
             Create New Record
           </h2>
           <p className="text-gray-600 mt-1">
-            Add a medical record to your vault
+            Encrypt a synthetic demo record in this browser before saving
           </p>
         </div>
 
@@ -102,6 +103,12 @@ export default function CreateRecordPage() {
           className="border border-gray-200 rounded-lg p-8 bg-white"
         >
           <div className="space-y-6">
+            <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+              Synthetic data only. This prototype creates an AES-256-GCM key and
+              stores it in this browser's local storage. Key recovery,
+              cross-device access, and sharing encryption keys are not solved.
+            </p>
+
             {/* Record Type */}
             <div>
               <label className="block text-sm font-semibold text-gray-900 mb-2">
@@ -130,60 +137,29 @@ export default function CreateRecordPage() {
               </select>
             </div>
 
-            {/* Title */}
             <div>
               <label className="block text-sm font-semibold text-gray-900 mb-2">
-                Title
+                Synthetic title
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Annual Checkup"
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
               />
             </div>
 
-            {/* Description */}
             <div>
               <label className="block text-sm font-semibold text-gray-900 mb-2">
-                Description
+                Synthetic description
               </label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Add notes or details about this record"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent min-h-32"
                 rows={5}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
-            </div>
-
-            {/* File Upload */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-900 mb-2">
-                Attach File (Optional)
-              </label>
-              <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:border-gray-400 transition-colors">
-                <input
-                  type="file"
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  className="hidden"
-                  id="file-input"
-                  accept=".pdf,.jpg,.png,.jpeg,.dcm"
-                />
-                <label htmlFor="file-input" className="cursor-pointer">
-                  <p className="text-gray-700 font-medium">
-                    Click to upload or drag files
-                  </p>
-                  <p className="text-sm text-gray-500 mt-1">
-                    PDF, JPG, PNG or DICOM (max 50MB)
-                  </p>
-                  {file && (
-                    <p className="text-sm text-green-600 mt-2">✓ {file.name}</p>
-                  )}
-                </label>
-              </div>
             </div>
 
             {/* Actions */}

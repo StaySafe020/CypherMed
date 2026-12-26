@@ -69,7 +69,7 @@ router.post("/nonce", nonceLimiter, async (_req: Request, res: Response) => {
     await nonceStore.issue({ nonce, ttlSeconds: NONCE_TTL_SECONDS });
     res.json({ nonce });
   } catch (err: any) {
-    console.error("Nonce generation error:", err);
+    console.error("Nonce generation failed");
     res.status(500).json({ error: "Failed to generate nonce" });
   }
 });
@@ -136,7 +136,7 @@ router.post(
         },
       });
     } catch (err: any) {
-      console.error("Signature verification error:", err);
+      console.error("Signature verification failed");
       res.status(500).json({ error: "Verification failed" });
     }
   }
@@ -230,7 +230,7 @@ router.get("/me", verifyToken, async (req: Request, res: Response) => {
       provider,
     });
   } catch (err: any) {
-    console.error("Profile error:", err);
+    console.error("Profile lookup failed");
     res.status(500).json({ error: "Failed to load the profile" });
   }
 });
@@ -295,7 +295,7 @@ router.post("/provider", verifyToken, async (req: Request, res: Response) => {
         .status(409)
         .json({ error: "This wallet is already registered as a provider" });
     }
-    console.error("Provider registration error:", err);
+    console.error("Provider registration failed");
     res.status(500).json({ error: "Provider registration failed" });
   }
 });
@@ -310,7 +310,7 @@ router.post("/logout", verifyToken, async (req: Request, res: Response) => {
     await disconnectSession(sid);
     res.json({ success: true });
   } catch (err: any) {
-    console.error("Logout error:", err);
+    console.error("Logout failed");
     res.status(500).json({ error: "Logout failed" });
   }
 });

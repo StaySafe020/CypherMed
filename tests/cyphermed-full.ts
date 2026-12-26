@@ -588,6 +588,15 @@ describe("CypherMed - Comprehensive Test Suite", () => {
 
   describe("9. Emergency Profile", () => {
     let emergencyProfilePda: PublicKey;
+    const emergencyProfileHashV1 = Array.from(
+      { length: 32 },
+      (_, index) => index + 1
+    );
+    const emergencyProfileHashV2 = Array.from(
+      { length: 32 },
+      (_, index) => 255 - index
+    );
+    const insuranceInfoHash = "sha256:synthetic-insurance-info-hash-v1";
 
     before(async () => {
       [emergencyProfilePda] = PublicKey.findProgramAddressSync(
@@ -599,15 +608,10 @@ describe("CypherMed - Comprehensive Test Suite", () => {
     it("Should create emergency profile", async () => {
       await program.methods
         .createEmergencyProfile(
-          "O+", // blood_type
-          "Penicillin, Latex", // allergies
-          "Metformin 500mg, Lisinopril 10mg", // current_medications
-          "Type 2 Diabetes, Hypertension", // chronic_conditions
-          "Patient has pacemaker - no MRI", // emergency_instructions
-          true, // is_organ_donor
-          false, // dnr_status
-          null, // primary_physician
-          null // insurance_info_hash
+          emergencyProfileHashV1,
+          1,
+          null,
+          insuranceInfoHash
         )
         .accounts({
           patient: patientPda,
@@ -621,33 +625,30 @@ describe("CypherMed - Comprehensive Test Suite", () => {
       const profile = await program.account.emergencyProfile.fetch(
         emergencyProfilePda
       );
-      expect(profile.bloodType).to.equal("O+");
-      expect(profile.allergies).to.equal("Penicillin, Latex");
-      expect(profile.currentMedications).to.equal(
-        "Metformin 500mg, Lisinopril 10mg"
+      expect(Array.from(profile.encryptedProfileHash)).to.deep.equal(
+        emergencyProfileHashV1
       );
-      expect(profile.chronicConditions).to.equal(
-        "Type 2 Diabetes, Hypertension"
-      );
-      expect(profile.isOrganDonor).to.be.true;
-      expect(profile.dnrStatus).to.be.false;
+      expect(profile.version).to.equal(1);
+      expect(profile.primaryPhysician).to.equal(null);
+      expect(profile.insuranceInfoHash).to.equal(insuranceInfoHash);
+      for (const sensitiveField of [
+        "bloodType",
+        "allergies",
+        "currentMedications",
+        "chronicConditions",
+        "emergencyInstructions",
+        "isOrganDonor",
+        "dnrStatus",
+      ]) {
+        expect(profile).not.to.have.property(sensitiveField);
+      }
 
       console.log("Emergency profile created");
     });
 
     it("Should update emergency profile", async () => {
       await program.methods
-        .updateEmergencyProfile(
-          null, // keep blood_type
-          "Penicillin, Latex, Sulfa drugs", // update allergies
-          null, // keep medications
-          null, // keep conditions
-          null, // keep instructions
-          null, // keep organ donor
-          null, // keep dnr
-          null, // keep physician
-          null // keep insurance
-        )
+        .updateEmergencyProfile(emergencyProfileHashV2, 2, null, null)
         .accounts({
           patient: patientPda,
           emergencyProfile: emergencyProfilePda,
@@ -659,8 +660,22 @@ describe("CypherMed - Comprehensive Test Suite", () => {
       const profile = await program.account.emergencyProfile.fetch(
         emergencyProfilePda
       );
-      expect(profile.allergies).to.equal("Penicillin, Latex, Sulfa drugs");
-      expect(profile.bloodType).to.equal("O+"); // unchanged
+      expect(Array.from(profile.encryptedProfileHash)).to.deep.equal(
+        emergencyProfileHashV2
+      );
+      expect(profile.version).to.equal(2);
+      expect(profile.insuranceInfoHash).to.equal(insuranceInfoHash);
+      for (const sensitiveField of [
+        "bloodType",
+        "allergies",
+        "currentMedications",
+        "chronicConditions",
+        "emergencyInstructions",
+        "isOrganDonor",
+        "dnrStatus",
+      ]) {
+        expect(profile).not.to.have.property(sensitiveField);
+      }
 
       console.log("Emergency profile updated");
     });
@@ -833,13 +848,10 @@ describe("CypherMed - Comprehensive Test Suite", () => {
       const auditLog = await program.account.auditLog.fetch(emergencyAuditPda);
       expect(auditLog.isEmergency).to.be.true;
       expect(auditLog.success).to.be.true;
-      // Metadata should contain blood type and allergy info
-      expect(auditLog.metadata).to.include("O+");
-      expect(auditLog.metadata).to.include("Penicillin");
       expect(auditLog.metadata).to.include("Critical");
+      expect(auditLog.metadata).to.include("encrypted profile hash only");
 
       console.log("Emergency access with profile and severity - Critical");
-      console.log("   Blood type, allergies, and DNR status included in audit");
     });
   });
 });

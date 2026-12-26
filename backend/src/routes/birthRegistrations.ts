@@ -3,6 +3,12 @@ import prisma from "../prisma";
 
 const router = Router();
 
+function authenticatedWallet(req: Request): string | null {
+  const wallet = (req as Request & { user?: { walletAddress?: unknown } }).user
+    ?.walletAddress;
+  return typeof wallet === "string" ? wallet : null;
+}
+
 // Register birth and create patient account atomically
 router.post("/", async (req: Request, res: Response) => {
   try {
@@ -119,7 +125,7 @@ router.post("/", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId: patient.id,
-        accessor: registeredBy,
+        accessor: authenticatedWallet(req)!,
         action: "birth_registered",
         success: true,
         reason: `Birth registered at ${birthPlace}`,
@@ -204,7 +210,7 @@ router.patch(
       await prisma.auditEvent.create({
         data: {
           patientId,
-          accessor: wallet,
+          accessor: authenticatedWallet(req)!,
           action: "wallet_assigned",
           success: true,
           reason: "Patient wallet assigned",

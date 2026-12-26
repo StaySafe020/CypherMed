@@ -21,6 +21,36 @@ export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 /** CAIP-2 chain ID of Solana devnet, the only cluster of the app. */
 export const DEVNET_CHAIN_ID = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
 
+/** Canonical frontend origins shared by SIWX verification and HTTP/WebSocket CORS. */
+export function frontendOrigins(
+  env: Record<string, string | undefined> = process.env
+): URL[] {
+  const configured = env.SIWX_ALLOWED_ORIGINS?.trim();
+  if (!configured && env.NODE_ENV === "production") {
+    throw new Error("SIWX_ALLOWED_ORIGINS must be configured in production");
+  }
+
+  const origins = (configured || "http://localhost:3001")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .map((origin) => new URL(origin));
+
+  if (
+    origins.length === 0 ||
+    origins.some(
+      (url) =>
+        !["http:", "https:"].includes(url.protocol) ||
+        url.pathname !== "/" ||
+        url.search !== "" ||
+        url.hash !== ""
+    )
+  ) {
+    throw new Error("SIWX_ALLOWED_ORIGINS must contain only HTTP(S) origins");
+  }
+  return origins;
+}
+
 /**
  * Reads the JWT signing secret. The backend refuses to start without one, so tokens are never signed with a
  * value that is public in the repository.
@@ -45,11 +75,7 @@ export function readJwtSecret(
 export function siwxPolicy(
   env: Record<string, string | undefined> = process.env
 ): SiwxVerificationPolicy {
-  const origins = (env.SIWX_ALLOWED_ORIGINS || "http://localhost:3001")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean)
-    .map((origin) => new URL(origin));
+  const origins = frontendOrigins(env);
   return {
     expectedDomain: origins.map((url) => url.host),
     expectedUri: origins.map((url) => url.origin),

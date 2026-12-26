@@ -1,6 +1,5 @@
 import { Router, Request, Response } from "express";
 import prisma from "../prisma";
-import { generatePatientKey } from "../utils/encryption";
 import {
   notifyAccessGranted,
   notifyAccessRevoked,
@@ -8,157 +7,238 @@ import {
 
 const router = Router();
 
-// List all patients with pagination and search
+function authenticatedWallet(req: Request): string | null {
+  const wallet = (req as Request & { user?: { walletAddress?: unknown } }).user
+    ?.walletAddress;
+  return typeof wallet === "string" ? wallet : null;
+}
+
+async function activeGrant(
+  patientId: string,
+  wallet: string
+): Promise<boolean> {
+  const grant = await prisma.accessGrantOffchain.findFirst({
+    where: {
+      patientId,
+      provider: wallet,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+    },
+    select: { id: true },
+  });
+  return !!grant;
+}
+
+async function accessiblePatientIds(wallet: string): Promise<string[]> {
+  const [owner, grants] = await Promise.all([
+    prisma.patient.findUnique({
+      where: { wallet },
+      select: { id: true },
+    }),
+    prisma.accessGrantOffchain.findMany({
+      where: {
+        provider: wallet,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      select: { patientId: true },
+    }),
+  ]);
+  return [
+    ...new Set([
+      ...(owner ? [owner.id] : []),
+      ...grants.map((g) => g.patientId),
+    ]),
+  ];
+}
+
+// List only the signed-in wallet's patient profile and actively granted patients.
 router.get("/", async (req: Request, res: Response) => {
   try {
-    const { search, wallet, limit, offset } = req.query;
+    const wallet = authenticatedWallet(req);
+    if (!wallet) {
+      return res.status(403).json({ error: "Authenticated wallet required" });
+    }
+    const { search, wallet: requestedWallet, limit, offset } = req.query;
+    if (requestedWallet && String(requestedWallet) !== wallet) {
+      return res
+        .status(403)
+        .json({ error: "Cannot list another wallet's profile" });
+    }
 
-    const take = limit ? parseInt(String(limit)) : 100;
-    const skip = offset ? parseInt(String(offset)) : 0;
+    const accessibleIds = await accessiblePatientIds(wallet);
+    const where: any = { id: { in: accessibleIds } };
 
-    const where: any = {};
-
-    // Search by name, wallet, or emergency contact
     if (search) {
       where.OR = [
         { name: { contains: String(search), mode: "insensitive" } },
         { wallet: { contains: String(search), mode: "insensitive" } },
-        { emergencyContact: { contains: String(search), mode: "insensitive" } },
       ];
     }
 
-    // Filter by specific wallet
-    if (wallet) {
-      where.wallet = String(wallet);
-    }
+    const take = Math.min(
+      Math.max(parseInt(String(limit || 100), 10) || 100, 1),
+      100
+    );
+    const skip = Math.max(parseInt(String(offset || 0), 10) || 0, 0);
 
-    const patients = await prisma.patient.findMany({
-      where,
-      take,
-      skip,
-      orderBy: { createdAt: "desc" },
-      include: {
-        _count: {
-          select: {
-            records: true,
-            accessRequests: true,
-            AccessGrantOffchain: true,
-          },
+    const [patients, total] = await Promise.all([
+      prisma.patient.findMany({
+        where,
+        take,
+        skip,
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          wallet: true,
+          name: true,
+          dob: true,
+          emergencyContact: true,
+          createdAt: true,
         },
-      },
-    });
-
-    const total = await prisma.patient.count({ where });
+      }),
+      prisma.patient.count({ where }),
+    ]);
 
     res.json({
-      patients,
+      patients: patients.map((patient) =>
+        patient.wallet === wallet
+          ? patient
+          : { id: patient.id, wallet: patient.wallet, name: patient.name }
+      ),
       pagination: {
         limit: take,
         offset: skip,
         total,
       },
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Get single patient by ID or wallet
+// Get a profile only for its owner or a wallet with an active access grant.
 router.get("/:identifier", async (req: Request, res: Response) => {
   try {
+    const wallet = authenticatedWallet(req);
+    if (!wallet) {
+      return res.status(403).json({ error: "Authenticated wallet required" });
+    }
     const { identifier } = req.params;
-    const { includeRecords, includeAccessGrants } = req.query;
-
-    // Try to find by ID first, then by wallet
     let patient = await prisma.patient.findUnique({
       where: { id: identifier },
-      include: {
-        records:
-          includeRecords === "true"
-            ? {
-                orderBy: { createdAt: "desc" },
-                take: 50,
-              }
-            : false,
-        AccessGrantOffchain:
-          includeAccessGrants === "true"
-            ? {
-                orderBy: { grantedAt: "desc" },
-              }
-            : false,
-        accessRequests:
-          includeAccessGrants === "true"
-            ? {
-                where: { status: "pending" },
-                orderBy: { requestedAt: "desc" },
-              }
-            : false,
-        _count: {
-          select: {
-            records: true,
-            accessRequests: true,
-            AccessGrantOffchain: true,
-            AuditEvent: true,
-          },
-        },
-      },
     });
-
-    // If not found by ID, try wallet
     if (!patient) {
       patient = await prisma.patient.findUnique({
         where: { wallet: identifier },
-        include: {
-          records:
-            includeRecords === "true"
-              ? {
-                  orderBy: { createdAt: "desc" },
-                  take: 50,
-                }
-              : false,
-          AccessGrantOffchain:
-            includeAccessGrants === "true"
-              ? {
-                  orderBy: { grantedAt: "desc" },
-                }
-              : false,
-          accessRequests:
-            includeAccessGrants === "true"
-              ? {
-                  where: { status: "pending" },
-                  orderBy: { requestedAt: "desc" },
-                }
-              : false,
-          _count: {
-            select: {
-              records: true,
-              accessRequests: true,
-              AccessGrantOffchain: true,
-              AuditEvent: true,
+      });
+    }
+    if (!patient) return res.status(404).json({ error: "Patient not found" });
+
+    const isOwner = patient.wallet === wallet;
+    if (!isOwner && !(await activeGrant(patient.id, wallet))) {
+      return res.status(403).json({
+        error:
+          "Only the patient owner or an active grantee can view this profile",
+      });
+    }
+
+    const response: Record<string, unknown> = isOwner
+      ? { ...patient }
+      : { id: patient.id, wallet: patient.wallet, name: patient.name };
+    if (isOwner) {
+      response._count = await prisma.patient
+        .findUnique({
+          where: { id: patient.id },
+          select: {
+            _count: {
+              select: {
+                records: true,
+                accessRequests: true,
+                AccessGrantOffchain: true,
+                AuditEvent: true,
+              },
             },
           },
+        })
+        .then((result) => result?._count);
+    }
+
+    if (req.query.includeRecords === "true") {
+      const grant = isOwner
+        ? null
+        : await prisma.accessGrantOffchain.findFirst({
+            where: {
+              patientId: patient.id,
+              provider: wallet,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            },
+            select: { allowedTypes: true },
+          });
+      const allowedTypes =
+        grant?.allowedTypes
+          ?.split(",")
+          .map((type) => type.trim())
+          .filter(Boolean) ?? [];
+      response.records = await prisma.record.findMany({
+        where: {
+          patientId: patient.id,
+          ...(!isOwner && !allowedTypes.includes("all")
+            ? { recordType: { in: allowedTypes } }
+            : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+        select: {
+          id: true,
+          patientId: true,
+          recordType: true,
+          dataHash: true,
+          storagePath: true,
+          createdAt: true,
+          updatedAt: true,
         },
       });
     }
 
-    if (!patient) {
-      return res.status(404).json({ error: "Patient not found" });
+    if (req.query.includeAccessGrants === "true") {
+      if (!isOwner) {
+        return res.status(403).json({
+          error: "Only the patient owner can view access grants",
+        });
+      }
+      const [grants, accessRequests] = await Promise.all([
+        prisma.accessGrantOffchain.findMany({
+          where: { patientId: patient.id },
+          orderBy: { grantedAt: "desc" },
+        }),
+        prisma.accessRequest.findMany({
+          where: { patientId: patient.id, status: "pending" },
+          orderBy: { requestedAt: "desc" },
+        }),
+      ]);
+      response.AccessGrantOffchain = grants;
+      response.accessRequests = accessRequests;
     }
 
-    res.json(patient);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+    res.json(response);
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
 // Register a new patient
 router.post("/", async (req: Request, res: Response) => {
   try {
-    const { wallet, name, dob, emergencyContact, metadata } = req.body;
+    const { wallet, name, dob, emergencyContact } = req.body;
+    const authenticated = authenticatedWallet(req);
 
     if (!wallet || !name || !dob) {
       return res.status(400).json({
         error: "wallet, name and dob are required",
+      });
+    }
+    if (wallet !== authenticated) {
+      return res.status(403).json({
+        error: "A wallet can only register its own patient profile",
       });
     }
 
@@ -173,9 +253,6 @@ router.post("/", async (req: Request, res: Response) => {
       });
     }
 
-    // Generate encryption key for patient
-    const encryptionKey = generatePatientKey();
-
     const patient = await prisma.patient.create({
       data: {
         wallet,
@@ -189,7 +266,7 @@ router.post("/", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId: patient.id,
-        accessor: wallet,
+        accessor: authenticated!,
         action: "register",
         success: true,
         metadata: {
@@ -199,12 +276,9 @@ router.post("/", async (req: Request, res: Response) => {
       },
     });
 
-    res.status(201).json({
-      patient,
-      encryptionKey, // Return encryption key for patient to store securely
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+    res.status(201).json({ patient });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -212,11 +286,16 @@ router.post("/", async (req: Request, res: Response) => {
 router.patch("/:id", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { name, dob, emergencyContact, accessor } = req.body;
+    const { name, dob, emergencyContact } = req.body;
 
     const existing = await prisma.patient.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: "Patient not found" });
+    }
+    if (existing.wallet !== authenticatedWallet(req)) {
+      return res
+        .status(403)
+        .json({ error: "Only the patient owner can update this profile" });
     }
 
     const updated = await prisma.patient.update({
@@ -235,19 +314,16 @@ router.patch("/:id", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId: updated.id,
-        accessor: accessor ?? existing.wallet,
+        accessor: authenticatedWallet(req)!,
         action: "update_profile",
         success: true,
-        metadata: {
-          note: "Patient profile updated",
-          changes: { name, dob, emergencyContact },
-        },
+        metadata: { note: "Patient profile updated" },
       },
     });
 
     res.json(updated);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -255,7 +331,7 @@ router.patch("/:id", async (req: Request, res: Response) => {
 router.delete("/:id", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { accessor, confirm } = req.body;
+    const { confirm } = req.body;
 
     if (!confirm) {
       return res.status(400).json({
@@ -267,12 +343,17 @@ router.delete("/:id", async (req: Request, res: Response) => {
     if (!existing) {
       return res.status(404).json({ error: "Patient not found" });
     }
+    if (existing.wallet !== authenticatedWallet(req)) {
+      return res
+        .status(403)
+        .json({ error: "Only the patient owner can delete this profile" });
+    }
 
     // Create final audit event before deletion
     await prisma.auditEvent.create({
       data: {
         patientId: existing.id,
-        accessor: accessor ?? existing.wallet,
+        accessor: authenticatedWallet(req)!,
         action: "delete_account",
         success: true,
         metadata: {
@@ -287,8 +368,8 @@ router.delete("/:id", async (req: Request, res: Response) => {
     await prisma.patient.delete({ where: { id } });
 
     res.json({ ok: true, deleted: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -296,7 +377,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
 router.post("/:id/grant-access", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { provider, role, allowedTypes, expiresAt, accessor } = req.body;
+    const { provider, role, allowedTypes, expiresAt } = req.body;
 
     if (!provider || !role) {
       return res.status(400).json({
@@ -309,7 +390,7 @@ router.post("/:id/grant-access", async (req: Request, res: Response) => {
       return res.status(404).json({ error: "Patient not found" });
     }
 
-    if ((req as any).user?.walletAddress !== patient.wallet) {
+    if (authenticatedWallet(req) !== patient.wallet) {
       return res
         .status(403)
         .json({ error: "Only the patient can grant access" });
@@ -337,7 +418,7 @@ router.post("/:id/grant-access", async (req: Request, res: Response) => {
     await prisma.auditEvent.create({
       data: {
         patientId: id,
-        accessor: accessor ?? patient.wallet,
+        accessor: authenticatedWallet(req)!,
         action: "grant_access",
         success: true,
         metadata: {
@@ -359,8 +440,8 @@ router.post("/:id/grant-access", async (req: Request, res: Response) => {
     );
 
     res.status(201).json(grant);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -370,14 +451,12 @@ router.delete(
   async (req: Request, res: Response) => {
     try {
       const { id, grantId } = req.params;
-      const { accessor } = req.body;
-
       const patient = await prisma.patient.findUnique({ where: { id } });
       if (!patient) {
         return res.status(404).json({ error: "Patient not found" });
       }
 
-      if ((req as any).user?.walletAddress !== patient.wallet) {
+      if (authenticatedWallet(req) !== patient.wallet) {
         return res
           .status(403)
           .json({ error: "Only the patient can revoke access" });
@@ -403,7 +482,7 @@ router.delete(
       await prisma.auditEvent.create({
         data: {
           patientId: id,
-          accessor: accessor ?? patient.wallet,
+          accessor: authenticatedWallet(req)!,
           action: "revoke_access",
           success: true,
           metadata: {
@@ -435,6 +514,11 @@ router.get("/:id/access-grants", async (req: Request, res: Response) => {
     if (!patient) {
       return res.status(404).json({ error: "Patient not found" });
     }
+    if (patient.wallet !== authenticatedWallet(req)) {
+      return res
+        .status(403)
+        .json({ error: "Only the patient owner can view access grants" });
+    }
 
     let where: any = { patientId: id };
 
@@ -449,31 +533,36 @@ router.get("/:id/access-grants", async (req: Request, res: Response) => {
     });
 
     res.json({ grants });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Search for patients (for providers)
+// Search only the signed-in wallet's own profile and actively granted patients.
 router.post("/search", async (req: Request, res: Response) => {
   try {
+    const wallet = authenticatedWallet(req);
+    if (!wallet) {
+      return res.status(403).json({ error: "Authenticated wallet required" });
+    }
     const { query, searchBy, limit, offset } = req.body;
 
     if (!query) {
       return res.status(400).json({ error: "query is required" });
     }
 
-    const take = limit || 20;
-    const skip = offset || 0;
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const skip = Math.max(Number(offset) || 0, 0);
 
-    let where: any = {};
+    const where: any = {
+      id: { in: await accessiblePatientIds(wallet) },
+    };
 
     if (searchBy === "wallet") {
       where.wallet = { contains: query, mode: "insensitive" };
     } else if (searchBy === "name") {
       where.name = { contains: query, mode: "insensitive" };
     } else {
-      // Search both
       where.OR = [
         { name: { contains: query, mode: "insensitive" } },
         { wallet: { contains: query, mode: "insensitive" } },
@@ -488,8 +577,6 @@ router.post("/search", async (req: Request, res: Response) => {
         id: true,
         wallet: true,
         name: true,
-        dob: true,
-        createdAt: true,
       },
       orderBy: { name: "asc" },
     });
@@ -504,8 +591,8 @@ router.post("/search", async (req: Request, res: Response) => {
         total,
       },
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || String(err) });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
   }
 });
 

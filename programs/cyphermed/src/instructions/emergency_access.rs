@@ -52,14 +52,17 @@ pub fn emergency_access(
     audit.is_emergency = true;
     audit.emergency_justification = Some(justification.clone());
     audit.client_info = client_info;
-    audit.metadata = Some("EMERGENCY ACCESS - Break-glass protocol activated".to_string());
+    audit.metadata = Some(format!(
+        "Emergency access to record {} by responder {}",
+        record.key(),
+        ctx.accounts.emergency_responder.key()
+    ));
     audit.bump = ctx.bumps.audit_log;
 
     msg!(
-        "⚠️ EMERGENCY ACCESS: Record {} accessed by {} | Reason: {}",
+        "⚠️ EMERGENCY ACCESS: Record {} accessed by {}",
         record.key(),
-        ctx.accounts.emergency_responder.key(),
-        justification
+        ctx.accounts.emergency_responder.key()
     );
 
     // Emit event for real-time monitoring
@@ -83,7 +86,6 @@ pub fn emergency_access_with_profile(
 ) -> Result<()> {
     let patient = &ctx.accounts.patient;
     let record = &mut ctx.accounts.record;
-    let emergency_profile = &ctx.accounts.emergency_profile;
     let clock = Clock::get()?;
 
     // Require justification
@@ -126,22 +128,18 @@ pub fn emergency_access_with_profile(
     audit.emergency_justification = Some(justification.clone());
     audit.client_info = client_info;
     audit.metadata = Some(format!(
-        "EMERGENCY ACCESS [Severity: {:?}] - Break-glass with profile | Blood: {} | Allergies: {} | DNR: {}",
+        "Emergency access [Severity: {:?}] to record {} by responder {} - encrypted profile hash only",
         severity,
-        emergency_profile.blood_type.as_deref().unwrap_or("Unknown"),
-        emergency_profile.allergies.as_deref().unwrap_or("None"),
-        if emergency_profile.dnr_status { "YES" } else { "NO" }
+        record.key(),
+        ctx.accounts.emergency_responder.key()
     ));
     audit.bump = ctx.bumps.audit_log;
 
     msg!(
-        "⚠️ EMERGENCY ACCESS [Severity: {:?}]: Record {} accessed by {} | Blood: {} | Allergies: {} | DNR: {}",
+        "⚠️ EMERGENCY ACCESS [Severity: {:?}]: Record {} accessed by {} - encrypted profile hash only",
         severity,
         record.key(),
-        ctx.accounts.emergency_responder.key(),
-        emergency_profile.blood_type.as_deref().unwrap_or("Unknown"),
-        emergency_profile.allergies.as_deref().unwrap_or("None"),
-        if emergency_profile.dnr_status { "YES" } else { "NO" }
+        ctx.accounts.emergency_responder.key()
     );
 
     emit!(EmergencyAccessWithProfileEvent {
@@ -151,11 +149,6 @@ pub fn emergency_access_with_profile(
         timestamp: clock.unix_timestamp,
         severity,
         justification,
-        blood_type: emergency_profile.blood_type.clone(),
-        allergies: emergency_profile.allergies.clone(),
-        dnr_status: emergency_profile.dnr_status,
-        emergency_contact: patient.emergency_contact,
-        primary_physician: emergency_profile.primary_physician,
     });
 
     Ok(())
@@ -256,9 +249,4 @@ pub struct EmergencyAccessWithProfileEvent {
     pub timestamp: i64,
     pub severity: EmergencySeverity,
     pub justification: String,
-    pub blood_type: Option<String>,
-    pub allergies: Option<String>,
-    pub dnr_status: bool,
-    pub emergency_contact: Option<Pubkey>,
-    pub primary_physician: Option<Pubkey>,
 }

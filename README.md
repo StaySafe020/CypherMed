@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/StaySafe020/CypherMed/actions/workflows/ci.yml/badge.svg)
 
-CypherMed is a Solana-based medical records MVP focused on patient-controlled, auditable access.
+CypherMed is an experimental Solana Devnet prototype for demonstrating auditable access to medical-record ciphertext.
 
 ## Links
 
@@ -52,6 +52,10 @@ Set `NEXT_PUBLIC_API_URL` in `app/.env.local` to the backend URL. For local deve
 
 ## Status
 
-This is an experimental MVP for demonstration and testing. It is not approved for production healthcare use. Do not use real patient data. Review the [security notes](SECURITY.md) and applicable HIPAA, GDPR, NDPR, and other healthcare requirements before deployment.
+This is an experimental Devnet prototype for demonstration and testing only. Use synthetic data only: never submit real patient data. It is not production-ready, has no healthcare compliance certification or compliance claim, and must not be used for clinical care.
+
+The web UI encrypts record title and description in the browser with AES-256-GCM before sending them to the API. Its prototype key is stored in browser local storage; key recovery, secure sharing, and cross-device access are not solved. The API accepts ciphertext and does not decrypt records or receive decryption keys, but cannot verify that a payload was encrypted correctly. The server may see plaintext if a client sends plaintext in a request. This is not end-to-end encryption or suitable for real patient data.
+
+See the [security notes](SECURITY.md) and [technical documentation](CYPHERMED_DOCS.md).
 
 Licensed under the Apache License 2.0.

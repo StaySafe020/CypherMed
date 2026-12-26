@@ -7,6 +7,14 @@ import Image from "next/image";
 import { useAuthStore } from "@/store/authStore";
 import { useUserStore } from "@/store/userStore";
 import { getRecordById, type MedicalRecord } from "@/lib/api";
+import {
+  decryptRecordContent,
+  type EncryptedRecordEnvelope,
+} from "@/lib/recordEncryption";
+
+function isRecordMetadata(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export default function RecordDetailPage() {
   const router = useRouter();
@@ -16,6 +24,11 @@ export default function RecordDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [record, setRecord] = useState<MedicalRecord | null>(null);
+  const [decryptedContent, setDecryptedContent] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
 
   const recordId = params.id as string;
   const workspaceHref =
@@ -28,11 +41,65 @@ export default function RecordDetailPage() {
     }
     if (!walletAddress) return;
 
-    getRecordById(recordId, walletAddress)
+    getRecordById(recordId)
       .then((data) => setRecord(data))
       .catch(() => setError("Failed to load record"))
       .finally(() => setLoading(false));
   }, [isAuthenticated, walletAddress, router, recordId]);
+
+  const decryptContent = async () => {
+    if (
+      !walletAddress ||
+      !record ||
+      record.patient?.wallet !== walletAddress ||
+      !record.metadata
+    ) {
+      setDecryptError("Only the patient owner can decrypt this record here.");
+      return;
+    }
+
+    const metadata = record.metadata;
+    const encryption = metadata.encryption;
+    if (!isRecordMetadata(encryption)) {
+      setDecryptError(
+        "This record does not contain a supported encrypted payload."
+      );
+      return;
+    }
+    const envelope = {
+      algorithm: encryption.algorithm,
+      nonce: encryption.nonce,
+      keyReference: encryption.keyReference,
+      encryptedPayload: metadata.encryptedPayload,
+    };
+    if (
+      envelope.algorithm !== "AES-256-GCM" ||
+      typeof envelope.nonce !== "string" ||
+      envelope.keyReference !== "browser-local-v1" ||
+      typeof envelope.encryptedPayload !== "string"
+    ) {
+      setDecryptError(
+        "This record does not contain a supported encrypted payload."
+      );
+      return;
+    }
+
+    try {
+      setDecryptError(null);
+      setDecryptedContent(
+        await decryptRecordContent(walletAddress, {
+          algorithm: "AES-256-GCM",
+          nonce: envelope.nonce,
+          keyReference: "browser-local-v1",
+          encryptedPayload: envelope.encryptedPayload,
+        } satisfies EncryptedRecordEnvelope)
+      );
+    } catch {
+      setDecryptError(
+        "Unable to decrypt this record with this browser's local key."
+      );
+    }
+  };
 
   return (
     <div className="min-h-screen bg-white">
@@ -96,9 +163,14 @@ export default function RecordDetailPage() {
 
               {/* Actions */}
               <div className="flex gap-3 flex-wrap">
-                <button className="px-4 py-2 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors text-sm">
-                  Edit
-                </button>
+                {record.patient?.wallet === walletAddress && (
+                  <button
+                    onClick={decryptContent}
+                    className="px-4 py-2 border border-blue-300 text-blue-700 font-medium rounded-lg hover:bg-blue-50 transition-colors text-sm"
+                  >
+                    Decrypt in this browser
+                  </button>
+                )}
                 <button className="px-4 py-2 border border-red-300 text-red-700 font-medium rounded-lg hover:bg-red-50 transition-colors text-sm">
                   Delete
                 </button>
@@ -106,7 +178,21 @@ export default function RecordDetailPage() {
                   Download
                 </button>
               </div>
+              {decryptError && (
+                <p className="mt-4 text-sm text-red-700">{decryptError}</p>
+              )}
             </div>
+
+            {decryptedContent && (
+              <div className="border border-gray-200 rounded-lg p-8 mb-8 bg-white">
+                <h3 className="font-semibold text-gray-900">
+                  {decryptedContent.title}
+                </h3>
+                <p className="mt-3 whitespace-pre-wrap text-gray-700">
+                  {decryptedContent.description}
+                </p>
+              </div>
+            )}
 
             {/* Access Info */}
             <div className="border border-gray-200 rounded-lg p-8 bg-white">
