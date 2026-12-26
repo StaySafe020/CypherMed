@@ -291,7 +291,8 @@ describe("other sign-in checks", () => {
     assert.deepEqual(
       frontendOrigins({
         NODE_ENV: "production",
-        SIWX_ALLOWED_ORIGINS: "https://app.example.com,https://admin.example.com",
+        SIWX_ALLOWED_ORIGINS:
+          "https://app.example.com,https://admin.example.com",
       }).map((origin) => origin.origin),
       ["https://app.example.com", "https://admin.example.com"]
     );
@@ -556,7 +557,10 @@ describe("rate limits", () => {
         },
       });
       assert.equal(encrypted.status, 201);
-      assert.equal(encrypted.body.metadata.encryptedPayload, encryptedPayload().encryptedPayload);
+      assert.equal(
+        encrypted.body.metadata.encryptedPayload,
+        encryptedPayload().encryptedPayload
+      );
       assert.equal("originalData" in encrypted.body.metadata, false);
     });
 
@@ -693,14 +697,24 @@ describe("rate limits", () => {
         },
       });
 
-      const result = await request("POST", "/api/access-requests/batch/approve", {
-        token: other.token,
-        body: { requestIds: [accessRequest.id], approvedBy: owner.wallet.address.toString() },
-      });
+      const result = await request(
+        "POST",
+        "/api/access-requests/batch/approve",
+        {
+          token: other.token,
+          body: {
+            requestIds: [accessRequest.id],
+            approvedBy: owner.wallet.address.toString(),
+          },
+        }
+      );
       assert.equal(result.status, 403);
       assert.equal(
-        (await prisma.accessRequest.findUnique({ where: { id: accessRequest.id } }))
-          ?.status,
+        (
+          await prisma.accessRequest.findUnique({
+            where: { id: accessRequest.id },
+          })
+        )?.status,
         "pending"
       );
     });

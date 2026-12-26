@@ -100,7 +100,9 @@ router.get("/", async (req: Request, res: Response) => {
     }
     const { patientId, requester, status } = req.query;
     if (requester && String(requester) !== wallet) {
-      return res.status(403).json({ error: "Cannot list another requester's requests" });
+      return res
+        .status(403)
+        .json({ error: "Cannot list another requester's requests" });
     }
 
     const where: any = {};
@@ -166,7 +168,8 @@ router.get("/:id", async (req: Request, res: Response) => {
     const wallet = authenticatedWallet(req);
     if (wallet !== request.requester && wallet !== request.patient.wallet) {
       return res.status(403).json({
-        error: "Only the patient owner or request requester can view this request",
+        error:
+          "Only the patient owner or request requester can view this request",
       });
     }
 
@@ -177,91 +180,94 @@ router.get("/:id", async (req: Request, res: Response) => {
 });
 
 // Approve an access request
-router.post("/:id([0-9a-fA-F-]+)/approve", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const wallet = authenticatedWallet(req);
-    const { allowedTypes, grantExpiresAt } = req.body;
+router.post(
+  "/:id([0-9a-fA-F-]+)/approve",
+  async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const wallet = authenticatedWallet(req);
+      const { allowedTypes, grantExpiresAt } = req.body;
 
-    const request = await prisma.accessRequest.findUnique({ where: { id } });
-    if (!request) {
-      return res.status(404).json({ error: "Access request not found" });
-    }
+      const request = await prisma.accessRequest.findUnique({ where: { id } });
+      if (!request) {
+        return res.status(404).json({ error: "Access request not found" });
+      }
 
-    const patient = await prisma.patient.findUnique({
-      where: { id: request.patientId },
-    });
-    if (!patient) return res.status(404).json({ error: "Patient not found" });
-    if (wallet !== patient.wallet) {
-      return res
-        .status(403)
-        .json({ error: "Only the patient can approve access requests" });
-    }
-
-    if (request.status !== "pending") {
-      return res.status(400).json({
-        error: `Request already ${request.status}`,
+      const patient = await prisma.patient.findUnique({
+        where: { id: request.patientId },
       });
-    }
+      if (!patient) return res.status(404).json({ error: "Patient not found" });
+      if (wallet !== patient.wallet) {
+        return res
+          .status(403)
+          .json({ error: "Only the patient can approve access requests" });
+      }
 
-    // Update request status
-    const updatedRequest = await prisma.accessRequest.update({
-      where: { id },
-      data: { status: "approved" },
-    });
+      if (request.status !== "pending") {
+        return res.status(400).json({
+          error: `Request already ${request.status}`,
+        });
+      }
 
-    // Create AccessGrantOffchain record
-    const grantExpiration = grantExpiresAt
-      ? new Date(grantExpiresAt)
-      : request.expiresAt;
+      // Update request status
+      const updatedRequest = await prisma.accessRequest.update({
+        where: { id },
+        data: { status: "approved" },
+      });
 
-    const grant = await prisma.accessGrantOffchain.create({
-      data: {
-        patientId: request.patientId,
-        provider: request.requester,
-        role: request.role,
-        allowedTypes: allowedTypes || "all",
-        expiresAt: grantExpiration,
-      },
-    });
+      // Create AccessGrantOffchain record
+      const grantExpiration = grantExpiresAt
+        ? new Date(grantExpiresAt)
+        : request.expiresAt;
 
-    // Get patient info for notification
-    // Create audit event
-    await prisma.auditEvent.create({
-      data: {
-        patientId: request.patientId,
-        accessor: wallet!,
-        action: "approve_access_request",
-        success: true,
-        reason: "Access request approved",
-        metadata: {
-          requestId: id,
-          requester: request.requester,
+      const grant = await prisma.accessGrantOffchain.create({
+        data: {
+          patientId: request.patientId,
+          provider: request.requester,
           role: request.role,
           allowedTypes: allowedTypes || "all",
+          expiresAt: grantExpiration,
         },
-      },
-    });
+      });
 
-    // Send notification
-    if (patient) {
-      await notifyAccessGranted(
-        patient.wallet,
-        request.requester,
-        allowedTypes || "all",
-        grant.id
-      );
+      // Get patient info for notification
+      // Create audit event
+      await prisma.auditEvent.create({
+        data: {
+          patientId: request.patientId,
+          accessor: wallet!,
+          action: "approve_access_request",
+          success: true,
+          reason: "Access request approved",
+          metadata: {
+            requestId: id,
+            requester: request.requester,
+            role: request.role,
+            allowedTypes: allowedTypes || "all",
+          },
+        },
+      });
+
+      // Send notification
+      if (patient) {
+        await notifyAccessGranted(
+          patient.wallet,
+          request.requester,
+          allowedTypes || "all",
+          grant.id
+        );
+      }
+
+      res.json({
+        success: true,
+        request: updatedRequest,
+        message: "Access request approved and grant created",
+      });
+    } catch {
+      res.status(500).json({ error: "Failed to approve access request" });
     }
-
-    res.json({
-      success: true,
-      request: updatedRequest,
-      message: "Access request approved and grant created",
-    });
-  } catch {
-    res.status(500).json({ error: "Failed to approve access request" });
   }
-});
+);
 
 // Deny an access request
 router.post("/:id/deny", async (req: Request, res: Response) => {
@@ -356,7 +362,9 @@ router.post("/batch/approve", async (req: Request, res: Response) => {
       include: { patient: { select: { wallet: true } } },
     });
     if (requests.length !== requestIds.length) {
-      return res.status(404).json({ error: "One or more access requests were not found" });
+      return res
+        .status(404)
+        .json({ error: "One or more access requests were not found" });
     }
     if (requests.some((request) => request.patient.wallet !== wallet)) {
       return res.status(403).json({

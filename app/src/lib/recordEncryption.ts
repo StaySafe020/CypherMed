@@ -47,13 +47,10 @@ async function walletKey(walletAddress: string): Promise<CryptoKey> {
   );
   const rawKey = await crypto.subtle.exportKey("raw", key);
   localStorage.setItem(storageKey, toBase64(new Uint8Array(rawKey)));
-  return crypto.subtle.importKey(
-    "raw",
-    rawKey,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt", "decrypt"]
-  );
+  return crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
 }
 
 export async function encryptRecordContent(

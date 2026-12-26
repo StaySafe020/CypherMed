@@ -42,7 +42,12 @@ async function accessiblePatientIds(wallet: string): Promise<string[]> {
       select: { patientId: true },
     }),
   ]);
-  return [...new Set([...(owner ? [owner.id] : []), ...grants.map((g) => g.patientId)])];
+  return [
+    ...new Set([
+      ...(owner ? [owner.id] : []),
+      ...grants.map((g) => g.patientId),
+    ]),
+  ];
 }
 
 // List only the signed-in wallet's patient profile and actively granted patients.
@@ -54,7 +59,9 @@ router.get("/", async (req: Request, res: Response) => {
     }
     const { search, wallet: requestedWallet, limit, offset } = req.query;
     if (requestedWallet && String(requestedWallet) !== wallet) {
-      return res.status(403).json({ error: "Cannot list another wallet's profile" });
+      return res
+        .status(403)
+        .json({ error: "Cannot list another wallet's profile" });
     }
 
     const accessibleIds = await accessiblePatientIds(wallet);
@@ -67,7 +74,10 @@ router.get("/", async (req: Request, res: Response) => {
       ];
     }
 
-    const take = Math.min(Math.max(parseInt(String(limit || 100), 10) || 100, 1), 100);
+    const take = Math.min(
+      Math.max(parseInt(String(limit || 100), 10) || 100, 1),
+      100
+    );
     const skip = Math.max(parseInt(String(offset || 0), 10) || 0, 0);
 
     const [patients, total] = await Promise.all([
@@ -126,7 +136,8 @@ router.get("/:identifier", async (req: Request, res: Response) => {
     const isOwner = patient.wallet === wallet;
     if (!isOwner && !(await activeGrant(patient.id, wallet))) {
       return res.status(403).json({
-        error: "Only the patient owner or an active grantee can view this profile",
+        error:
+          "Only the patient owner or an active grantee can view this profile",
       });
     }
 
@@ -134,19 +145,21 @@ router.get("/:identifier", async (req: Request, res: Response) => {
       ? { ...patient }
       : { id: patient.id, wallet: patient.wallet, name: patient.name };
     if (isOwner) {
-      response._count = await prisma.patient.findUnique({
-        where: { id: patient.id },
-        select: {
-          _count: {
-            select: {
-              records: true,
-              accessRequests: true,
-              AccessGrantOffchain: true,
-              AuditEvent: true,
+      response._count = await prisma.patient
+        .findUnique({
+          where: { id: patient.id },
+          select: {
+            _count: {
+              select: {
+                records: true,
+                accessRequests: true,
+                AccessGrantOffchain: true,
+                AuditEvent: true,
+              },
             },
           },
-        },
-      }).then((result) => result?._count);
+        })
+        .then((result) => result?._count);
     }
 
     if (req.query.includeRecords === "true") {

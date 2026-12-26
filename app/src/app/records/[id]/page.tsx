@@ -12,9 +12,7 @@ import {
   type EncryptedRecordEnvelope,
 } from "@/lib/recordEncryption";
 
-function isRecordMetadata(
-  value: unknown
-): value is Record<string, unknown> {
+function isRecordMetadata(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -63,7 +61,9 @@ export default function RecordDetailPage() {
     const metadata = record.metadata;
     const encryption = metadata.encryption;
     if (!isRecordMetadata(encryption)) {
-      setDecryptError("This record does not contain a supported encrypted payload.");
+      setDecryptError(
+        "This record does not contain a supported encrypted payload."
+      );
       return;
     }
     const envelope = {
@@ -78,7 +78,9 @@ export default function RecordDetailPage() {
       envelope.keyReference !== "browser-local-v1" ||
       typeof envelope.encryptedPayload !== "string"
     ) {
-      setDecryptError("This record does not contain a supported encrypted payload.");
+      setDecryptError(
+        "This record does not contain a supported encrypted payload."
+      );
       return;
     }
 

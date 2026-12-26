@@ -88,7 +88,9 @@ export function initializeSocketIO(
         }
         sendUnreadCount(wallet);
       } catch {
-        socket.emit("error", { message: "Failed to mark notification as read" });
+        socket.emit("error", {
+          message: "Failed to mark notification as read",
+        });
       }
     });
 

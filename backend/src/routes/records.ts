@@ -81,7 +81,9 @@ function isBase64(value: unknown): value is string {
   return Buffer.from(value, "base64").toString("base64") === value;
 }
 
-function getEncryptionMetadata(body: Record<string, unknown>): EncryptionMetadata | null {
+function getEncryptionMetadata(
+  body: Record<string, unknown>
+): EncryptionMetadata | null {
   if (
     body.algorithm !== ENCRYPTION_ALGORITHM ||
     !isBase64(body.nonce) ||
@@ -105,9 +107,7 @@ function hasUnsupportedRecordFields(
   body: Record<string, unknown>,
   allowedFields: string[]
 ): boolean {
-  return Object.keys(body).some(
-    (key) => !allowedFields.includes(key)
-  );
+  return Object.keys(body).some((key) => !allowedFields.includes(key));
 }
 
 function safeRecordMetadata(value: unknown): Record<string, unknown> {
@@ -143,7 +143,10 @@ function authenticatedWallet(req: Request): string | null {
   return (req as any).user?.walletAddress || null;
 }
 
-async function isPatientOwner(req: Request, patientId: string): Promise<boolean> {
+async function isPatientOwner(
+  req: Request,
+  patientId: string
+): Promise<boolean> {
   const wallet = authenticatedWallet(req);
   if (!wallet) return false;
 
@@ -263,18 +266,18 @@ router.post("/", uploadRecordFile, async (req: Request, res: Response) => {
 
     const encryption = getEncryptionMetadata(body);
     if (!encryption) {
-      return res
-        .status(400)
-        .json({
-          error:
-            "algorithm AES-256-GCM, a 12-byte base64 nonce, and keyReference are required",
-        });
+      return res.status(400).json({
+        error:
+          "algorithm AES-256-GCM, a 12-byte base64 nonce, and keyReference are required",
+      });
     }
 
     if (req.file && encryptedPayload !== undefined) {
       return res
         .status(400)
-        .json({ error: "Send either encryptedPayload or an encrypted file, not both" });
+        .json({
+          error: "Send either encryptedPayload or an encrypted file, not both",
+        });
     }
 
     if (
@@ -527,119 +530,117 @@ router.get("/:id", async (req: Request, res: Response) => {
 });
 
 // Replace a record payload with client-supplied ciphertext.
-router.patch(
-  "/:id",
-  uploadRecordFile,
-  async (req: Request, res: Response) => {
-    let keepUploadedFile = false;
-    let newStoragePath: string | null = null;
-    try {
-      const { id } = req.params;
-      const body = req.body || {};
-      const { encryptedPayload } = body;
+router.patch("/:id", uploadRecordFile, async (req: Request, res: Response) => {
+  let keepUploadedFile = false;
+  let newStoragePath: string | null = null;
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+    const { encryptedPayload } = body;
 
-      if (
-        hasUnsupportedRecordFields(body, [
-          "algorithm",
-          "nonce",
-          "keyReference",
-          "encryptedPayload",
-        ])
-      ) {
-        return res.status(400).json({
-          error:
-            "Only algorithm, nonce, keyReference, and encryptedPayload are accepted; plaintext fields and arbitrary metadata are rejected.",
-        });
-      }
-
-      const encryption = getEncryptionMetadata(body);
-      if (!encryption) {
-        return res.status(400).json({
-          error:
-            "algorithm AES-256-GCM, a 12-byte base64 nonce, and keyReference are required",
-        });
-      }
-
-      if (req.file && encryptedPayload !== undefined) {
-        return res
-          .status(400)
-          .json({ error: "Send either encryptedPayload or an encrypted file, not both" });
-      }
-
-      if (
-        (!req.file && !isBase64(encryptedPayload)) ||
-        (req.file && req.file.mimetype !== "application/octet-stream") ||
-        (req.file && req.file.size < 16) ||
-        (!req.file &&
-          Buffer.from(encryptedPayload as string, "base64").length < 16)
-      ) {
-        return res.status(400).json({
-          error:
-            "A non-empty AES-GCM ciphertext payload is required; files must be ciphertext uploaded as application/octet-stream",
-        });
-      }
-
-      const existing = await prisma.record.findUnique({ where: { id } });
-      if (!existing) return res.status(404).json({ error: "Record not found" });
-      if (!(await isPatientOwner(req, existing.patientId))) {
-        return res
-          .status(403)
-          .json({ error: "Only the patient owner can update records" });
-      }
-
-      const ciphertext = req.file
-        ? req.file.buffer
-        : Buffer.from(encryptedPayload as string, "base64");
-      const storagePath = req.file ? saveEncryptedFile(ciphertext) : null;
-      newStoragePath = storagePath;
-      const updatedMetadata = {
-        ...safeRecordMetadata(existing.metadata),
-        encryption,
-        ...(req.file
-          ? { fileInfo: { size: req.file.size } }
-          : { encryptedPayload }),
-      };
-
-      const updated = await prisma.record.update({
-        where: { id },
-        data: {
-          dataHash: hashData(ciphertext),
-          storagePath,
-          metadata: updatedMetadata,
-        },
+    if (
+      hasUnsupportedRecordFields(body, [
+        "algorithm",
+        "nonce",
+        "keyReference",
+        "encryptedPayload",
+      ])
+    ) {
+      return res.status(400).json({
+        error:
+          "Only algorithm, nonce, keyReference, and encryptedPayload are accepted; plaintext fields and arbitrary metadata are rejected.",
       });
-      keepUploadedFile = !!storagePath;
-
-      if (
-        existing.storagePath &&
-        existing.storagePath !== storagePath &&
-        fileExists(existing.storagePath)
-      ) {
-        deleteFile(existing.storagePath);
-      }
-
-      await prisma.auditEvent.create({
-        data: {
-          patientId: updated.patientId,
-          recordId: updated.id,
-          accessor: authenticatedWallet(req)!,
-          action: "update",
-          success: true,
-          metadata: {
-            note: "Record updated via API",
-            payloadKind: req.file ? "encrypted_file" : "encrypted_json",
-          },
-        },
-      });
-
-      res.json(withSafeRecordMetadata(updated));
-    } catch {
-      res.status(500).json({ error: "Internal server error" });
-    } finally {
-      if (!keepUploadedFile && newStoragePath) deleteFile(newStoragePath);
     }
+
+    const encryption = getEncryptionMetadata(body);
+    if (!encryption) {
+      return res.status(400).json({
+        error:
+          "algorithm AES-256-GCM, a 12-byte base64 nonce, and keyReference are required",
+      });
+    }
+
+    if (req.file && encryptedPayload !== undefined) {
+      return res
+        .status(400)
+        .json({
+          error: "Send either encryptedPayload or an encrypted file, not both",
+        });
+    }
+
+    if (
+      (!req.file && !isBase64(encryptedPayload)) ||
+      (req.file && req.file.mimetype !== "application/octet-stream") ||
+      (req.file && req.file.size < 16) ||
+      (!req.file &&
+        Buffer.from(encryptedPayload as string, "base64").length < 16)
+    ) {
+      return res.status(400).json({
+        error:
+          "A non-empty AES-GCM ciphertext payload is required; files must be ciphertext uploaded as application/octet-stream",
+      });
+    }
+
+    const existing = await prisma.record.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: "Record not found" });
+    if (!(await isPatientOwner(req, existing.patientId))) {
+      return res
+        .status(403)
+        .json({ error: "Only the patient owner can update records" });
+    }
+
+    const ciphertext = req.file
+      ? req.file.buffer
+      : Buffer.from(encryptedPayload as string, "base64");
+    const storagePath = req.file ? saveEncryptedFile(ciphertext) : null;
+    newStoragePath = storagePath;
+    const updatedMetadata = {
+      ...safeRecordMetadata(existing.metadata),
+      encryption,
+      ...(req.file
+        ? { fileInfo: { size: req.file.size } }
+        : { encryptedPayload }),
+    };
+
+    const updated = await prisma.record.update({
+      where: { id },
+      data: {
+        dataHash: hashData(ciphertext),
+        storagePath,
+        metadata: updatedMetadata,
+      },
+    });
+    keepUploadedFile = !!storagePath;
+
+    if (
+      existing.storagePath &&
+      existing.storagePath !== storagePath &&
+      fileExists(existing.storagePath)
+    ) {
+      deleteFile(existing.storagePath);
+    }
+
+    await prisma.auditEvent.create({
+      data: {
+        patientId: updated.patientId,
+        recordId: updated.id,
+        accessor: authenticatedWallet(req)!,
+        action: "update",
+        success: true,
+        metadata: {
+          note: "Record updated via API",
+          payloadKind: req.file ? "encrypted_file" : "encrypted_json",
+        },
+      },
+    });
+
+    res.json(withSafeRecordMetadata(updated));
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  } finally {
+    if (!keepUploadedFile && newStoragePath) deleteFile(newStoragePath);
   }
-);
+});
 
 // Soft-delete a record by adding metadata.deleted = true
 router.delete("/:id", async (req: Request, res: Response) => {

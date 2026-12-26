@@ -648,12 +648,7 @@ describe("CypherMed - Comprehensive Test Suite", () => {
 
     it("Should update emergency profile", async () => {
       await program.methods
-        .updateEmergencyProfile(
-          emergencyProfileHashV2,
-          2,
-          null,
-          null
-        )
+        .updateEmergencyProfile(emergencyProfileHashV2, 2, null, null)
         .accounts({
           patient: patientPda,
           emergencyProfile: emergencyProfilePda,

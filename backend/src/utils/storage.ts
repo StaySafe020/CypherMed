@@ -97,7 +97,9 @@ export function saveFile(filename: string, data: Buffer): string {
  * Persist client-supplied ciphertext under an opaque filename.
  */
 export function saveEncryptedFile(data: Buffer): string {
-  const filename = `${Date.now()}-${crypto.randomBytes(16).toString("hex")}.enc`;
+  const filename = `${Date.now()}-${crypto
+    .randomBytes(16)
+    .toString("hex")}.enc`;
   return saveFile(filename, data);
 }
 

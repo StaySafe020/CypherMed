@@ -49,7 +49,9 @@ export default function CreateRecordPage() {
 
       router.push("/records");
     } catch {
-      setError("Record creation failed. Check the encrypted payload and try again.");
+      setError(
+        "Record creation failed. Check the encrypted payload and try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -102,8 +104,8 @@ export default function CreateRecordPage() {
         >
           <div className="space-y-6">
             <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-              Synthetic data only. This prototype creates an AES-256-GCM key
-              and stores it in this browser's local storage. Key recovery,
+              Synthetic data only. This prototype creates an AES-256-GCM key and
+              stores it in this browser's local storage. Key recovery,
               cross-device access, and sharing encryption keys are not solved.
             </p>
 
