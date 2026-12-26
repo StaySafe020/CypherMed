@@ -273,11 +273,9 @@ router.post("/", uploadRecordFile, async (req: Request, res: Response) => {
     }
 
     if (req.file && encryptedPayload !== undefined) {
-      return res
-        .status(400)
-        .json({
-          error: "Send either encryptedPayload or an encrypted file, not both",
-        });
+      return res.status(400).json({
+        error: "Send either encryptedPayload or an encrypted file, not both",
+      });
     }
 
     if (
@@ -561,11 +559,9 @@ router.patch("/:id", uploadRecordFile, async (req: Request, res: Response) => {
     }
 
     if (req.file && encryptedPayload !== undefined) {
-      return res
-        .status(400)
-        .json({
-          error: "Send either encryptedPayload or an encrypted file, not both",
-        });
+      return res.status(400).json({
+        error: "Send either encryptedPayload or an encrypted file, not both",
+      });
     }
 
     if (
